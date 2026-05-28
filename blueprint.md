@@ -18,6 +18,15 @@ Una aplicación de diario personal diseñada para niños y adolescentes. Permite
 - Protección por PIN para la privacidad del usuario.
 - Barra de búsqueda dinámica para filtrado por título.
 - Soporte para Modo Claro y Modo Oscuro con persistencia.
+- Personalización de colores de tema (Rosa, Azul, Verde, Morado).
+- Transiciones suaves (AnimatedTheme) al cambiar estilos.
+- Animación de confeti mágico al guardar entradas con el emoji de estrella (✨).
+- Funcionalidad de 'Favoritos' con icono de corazón.
+- Efectos de sonido mágicos al guardar historias.
+- Filtro global en la pantalla principal para mostrar solo historias favoritas.
+- Ajuste personalizado del tamaño de fuente en la pantalla de lectura.
+- Cápsula del Tiempo: Oculta entradas hasta una fecha futura.
+- Exportar como Imagen: Comparte historias con un diseño elegante.
 
 ## Plan de Desarrollo Actual
 1. **Refactorización de UI**: Implementación de la lista de historias y el formulario de creación.
