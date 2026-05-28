@@ -34,6 +34,18 @@ Una aplicación de diario personal diseñada para niños y adolescentes. Permite
 3. **Estilo Mágico**: Uso de `GoogleFonts` (Oswald y Open Sans).
 4. **Persistencia**: Implementación de almacenamiento local con `shared_preferences`.
 5. **Interacción y Edición**: Gestos de eliminación, selector de emojis y edición de notas.
+6. **Configuración de Firebase**: Creación de `.firebaserc` y configuración de servidor MCP para integración con herramientas de Firebase.
+
+### Pasos para la resolución del error de configuración:
+- Crear archivo `.firebaserc` para definir el proyecto por defecto.
+- Configurar `.idx/mcp.json` para activar el soporte experimental de Firebase MCP.
+- Vincular el ID de proyecto real (`mi-magico-diario-97512842`) en `.firebaserc`.
+
+### Estado de Integración de Firebase:
+- [ ] Confirmar ID de proyecto mediante `firebase projects:list`.
+- [ ] Ejecutar `firebase use --add` para vincular el entorno correctamente.
+- [x] Corregir error `ERR_TOO_MANY_REDIRECTS` configurando `trailingSlash: false` en `firebase.json`.
+- [x] Ajustar `<base href="/">` en `index.html` para compatibilidad con el servidor de desarrollo.
 
 ## Estilo y Diseño
 - **Colores**: Semilla de color `Colors.deepPurple` para generar una paleta armoniosa.

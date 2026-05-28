@@ -1,22 +1,49 @@
+import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:convert';
-import 'dart:developer' as developer;
-import 'package:confetti/confetti.dart';
-import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-void main() {
+Future<void> main() async {
+  // Asegurarse de que Flutter esté inicializado
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Cargar todos los datos necesarios antes de correr la app
+  final prefs = await SharedPreferences.getInstance();
+  final pin = prefs.getString(DiaryProvider._pinKey);
+  final themeIndex = prefs.getInt(DiaryProvider._themeKey);
+  final themeMode =
+      themeIndex != null ? ThemeMode.values[themeIndex] : ThemeMode.system;
+  final colorValue = prefs.getInt(DiaryProvider._colorKey);
+  final seedColor = colorValue != null ? Color(colorValue) : Colors.deepPurple;
+  final fontSize = prefs.getDouble(DiaryProvider._fontSizeKey) ?? 18.0;
+  final String? entriesJson = prefs.getString(DiaryProvider._storageKey);
+  final List<DiaryEntry> entries = (entriesJson != null)
+      ? (json.decode(entriesJson) as List<dynamic>)
+          .map((item) => DiaryEntry.fromMap(item))
+          .toList()
+      : [];
+
   runApp(
     ChangeNotifierProvider(
-      create: (context) => DiaryProvider()..loadEntries(),
+      // Pasar los valores iniciales al constructor del Provider
+      create: (context) => DiaryProvider(
+        initialEntries: entries,
+        initialPin: pin,
+        initialThemeMode: themeMode,
+        initialSeedColor: seedColor,
+        initialFontSize: fontSize,
+      ),
       child: const MyApp(),
     ),
   );
@@ -62,7 +89,8 @@ class DiaryEntry {
       date: DateTime.parse(map['date']),
       emoji: map['emoji'] ?? '✨',
       isFavorite: map['isFavorite'] ?? false,
-      unlockDate: map['unlockDate'] != null ? DateTime.parse(map['unlockDate']) : null,
+      unlockDate:
+          map['unlockDate'] != null ? DateTime.parse(map['unlockDate']) : null,
     );
   }
 
@@ -70,13 +98,13 @@ class DiaryEntry {
 }
 
 class DiaryProvider with ChangeNotifier {
-  List<DiaryEntry> _entries = [];
+  final List<DiaryEntry> _entries;
   String? _pin;
   bool _isAppUnlocked = false;
   String _searchQuery = '';
-  ThemeMode _themeMode = ThemeMode.system;
-  Color _seedColor = Colors.deepPurple;
-  double _fontSize = 18.0;
+  ThemeMode _themeMode;
+  Color _seedColor;
+  double _fontSize;
   bool _showOnlyFavorites = false;
 
   static const _storageKey = 'diary_entries';
@@ -84,6 +112,19 @@ class DiaryProvider with ChangeNotifier {
   static const _themeKey = 'diary_theme';
   static const _colorKey = 'diary_color';
   static const _fontSizeKey = 'diary_font_size';
+
+  // Constructor que acepta los datos iniciales
+  DiaryProvider({
+    List<DiaryEntry>? initialEntries,
+    String? initialPin,
+    ThemeMode? initialThemeMode,
+    Color? initialSeedColor,
+    double? initialFontSize,
+  })  : _entries = initialEntries ?? [],
+        _pin = initialPin,
+        _themeMode = initialThemeMode ?? ThemeMode.system,
+        _seedColor = initialSeedColor ?? Colors.deepPurple,
+        _fontSize = initialFontSize ?? 18.0;
 
   List<DiaryEntry> get entries {
     Iterable<DiaryEntry> filtered = _entries;
@@ -127,7 +168,8 @@ class DiaryProvider with ChangeNotifier {
   }
 
   Future<void> toggleTheme() async {
-    _themeMode = _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+    _themeMode =
+        _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_themeKey, _themeMode.index);
@@ -138,7 +180,8 @@ class DiaryProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  void addEntry(String title, String content, String emoji, {DateTime? unlockDate}) {
+  void addEntry(String title, String content, String emoji,
+      {DateTime? unlockDate}) {
     final newEntry = DiaryEntry(
       id: DateTime.now().toString(),
       title: title,
@@ -153,7 +196,8 @@ class DiaryProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  void updateEntry(String id, String title, String content, String emoji, {DateTime? unlockDate}) {
+  void updateEntry(String id, String title, String content, String emoji,
+      {DateTime? unlockDate}) {
     final index = _entries.indexWhere((e) => e.id == id);
     if (index != -1) {
       _entries[index] = DiaryEntry(
@@ -173,7 +217,8 @@ class DiaryProvider with ChangeNotifier {
   void toggleFavorite(String id) {
     final index = _entries.indexWhere((e) => e.id == id);
     if (index != -1) {
-      _entries[index] = _entries[index].copyWithFavorite(!_entries[index].isFavorite);
+      final entry = _entries[index];
+      _entries[index] = entry.copyWithFavorite(!entry.isFavorite);
       _saveToPrefs();
       notifyListeners();
     }
@@ -196,31 +241,11 @@ class DiaryProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loadEntries() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      _pin = prefs.getString(_pinKey);
-      final themeIndex = prefs.getInt(_themeKey);
-      if (themeIndex != null) _themeMode = ThemeMode.values[themeIndex];
-      final colorValue = prefs.getInt(_colorKey);
-      if (colorValue != null) _seedColor = Color(colorValue);
-      final savedFontSize = prefs.getDouble(_fontSizeKey);
-      if (savedFontSize != null) _fontSize = savedFontSize;
-      final String? entriesJson = prefs.getString(_storageKey);
-      if (entriesJson != null) {
-        final List<dynamic> decoded = json.decode(entriesJson);
-        _entries = decoded.map((item) => DiaryEntry.fromMap(item)).toList();
-        notifyListeners();
-      }
-    } catch (e) {
-      developer.log('Error cargando entradas: $e', name: 'app.diary');
-    }
-  }
-
   Future<void> _saveToPrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String encoded = json.encode(_entries.map((e) => e.toMap()).toList());
+      final String encoded =
+          json.encode(_entries.map((e) => e.toMap()).toList());
       await prefs.setString(_storageKey, encoded);
     } catch (e) {
       developer.log('Error guardando entradas: $e', name: 'app.diary');
@@ -293,8 +318,20 @@ class MyApp extends StatelessWidget {
         ),
       ),
       themeMode: diaryProvider.themeMode,
-      home: const DiaryHomeScreen(),
+      home: const AuthGate(),
     );
+  }
+}
+
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final diaryProvider = Provider.of<DiaryProvider>(context);
+    return diaryProvider.isLocked
+        ? const PinLockScreen()
+        : const DiaryHomeScreen();
   }
 }
 
@@ -346,10 +383,10 @@ class _DiaryHomeScreenState extends State<DiaryHomeScreen> {
 
   void _showColorPicker(BuildContext context, DiaryProvider provider) {
     final colors = [
-      {'name': 'Morado', 'color': Colors.deepPurple},
-      {'name': 'Rosa', 'color': Colors.pink},
-      {'name': 'Azul', 'color': Colors.blue},
-      {'name': 'Verde', 'color': Colors.green},
+      Colors.deepPurple,
+      Colors.pink,
+      Colors.blue,
+      Colors.green,
     ];
 
     showDialog(
@@ -361,11 +398,11 @@ class _DiaryHomeScreenState extends State<DiaryHomeScreen> {
           children: colors.map((c) {
             return GestureDetector(
               onTap: () {
-                provider.setSeedColor(c['color'] as Color);
+                provider.setSeedColor(c);
                 Navigator.pop(context);
               },
               child: CircleAvatar(
-                backgroundColor: c['color'] as Color,
+                backgroundColor: c,
                 radius: 20,
               ),
             );
@@ -379,151 +416,167 @@ class _DiaryHomeScreenState extends State<DiaryHomeScreen> {
   Widget build(BuildContext context) {
     final diaryProvider = Provider.of<DiaryProvider>(context);
 
-    if (diaryProvider.isLocked) {
-      return const PinLockScreen();
-    }
-
     return AnimatedTheme(
       data: Theme.of(context),
       duration: const Duration(milliseconds: 500),
       child: Scaffold(
-      appBar: AppBar(
-        title: _isSearching
-            ? TextField(
-                controller: _searchController,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Buscar historias...',
-                  border: InputBorder.none,
-                ),
-                onChanged: (value) => diaryProvider.setSearchQuery(value),
-              )
-            : const Text('✨ Mi Diario Mágico ✨'),
-        actions: [
-          IconButton(
-            icon: Icon(_isSearching ? Icons.close : Icons.search),
-            onPressed: () {
-              setState(() {
-                _isSearching = !_isSearching;
-                if (!_isSearching) {
-                  _searchController.clear();
-                  diaryProvider.setSearchQuery('');
-                }
-              });
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.palette_outlined),
-            onPressed: () => _showColorPicker(context, diaryProvider),
-            tooltip: 'Color del tema',
-          ),
-          IconButton(
-            icon: Icon(
-              diaryProvider.showOnlyFavorites ? Icons.favorite : Icons.favorite_border,
-              color: diaryProvider.showOnlyFavorites ? Colors.red : null,
-            ),
-            onPressed: () => diaryProvider.toggleShowOnlyFavorites(),
-            tooltip: 'Mostrar favoritos',
-          ),
-          IconButton(
-            icon: Icon(diaryProvider.themeMode == ThemeMode.dark ? Icons.light_mode : Icons.dark_mode),
-            onPressed: () => diaryProvider.toggleTheme(),
-            tooltip: 'Cambiar tema',
-          ),
-          IconButton(
-            icon: Icon(diaryProvider.hasPin ? Icons.lock : Icons.lock_open),
-            onPressed: () => _showSetPinDialog(context),
-          ),
-        ],
-      ),
-      body: diaryProvider.entries.isEmpty
-          ? const Center(child: Text('Aún no tienes historias mágicas...'))
-          : ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: diaryProvider.entries.length,
-              itemBuilder: (context, index) {
-                final entry = diaryProvider.entries[index];
-                final isLocked = entry.isLocked;
-                return Dismissible(
-                  key: Key(entry.id),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    decoration: BoxDecoration(
-                      color: Colors.redAccent.withValues(alpha: 0.8),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    alignment: Alignment.centerRight,
-                    padding: const EdgeInsets.only(right: 20),
-                    child: const Icon(Icons.delete_sweep, color: Colors.white),
+        appBar: AppBar(
+          title: _isSearching
+              ? TextField(
+                  controller: _searchController,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Buscar historias...',
+                    border: InputBorder.none,
                   ),
-                  onDismissed: (direction) {
-                    diaryProvider.deleteEntry(entry.id);
-                  },
-                  child: Card(
-                    elevation: 4,
-                    margin: const EdgeInsets.only(bottom: 16),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20)),
-                    child: ListTile(
-                      leading: Text(isLocked ? '🔒' : entry.emoji, style: const TextStyle(fontSize: 28)),
-                      title: Text(isLocked ? 'Cápsula del Tiempo' : entry.title,
-                          style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text(isLocked ? 'Se desbloquea el ${entry.unlockDate!.day}/${entry.unlockDate!.month}' : entry.content,
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            icon: Icon(
-                              entry.isFavorite ? Icons.favorite : Icons.favorite_border,
-                              color: entry.isFavorite ? Colors.red : null,
-                            ),
-                            onPressed: () => diaryProvider.toggleFavorite(entry.id),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.edit, color: Colors.blueAccent),
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => AddEntryScreen(entry: entry),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                      onTap: () {
-                        if (isLocked) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Esta historia aún está viajando en el tiempo... ⏳')),
-                          );
-                        } else {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => EntryDetailScreen(entry: entry),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                );
+                  onChanged: (value) => diaryProvider.setSearchQuery(value),
+                )
+              : const Text('✨ Mi Diario Mágico ✨'),
+          actions: [
+            IconButton(
+              icon: Icon(_isSearching ? Icons.close : Icons.search),
+              onPressed: () {
+                setState(() {
+                  _isSearching = !_isSearching;
+                  if (!_isSearching) {
+                    _searchController.clear();
+                    diaryProvider.setSearchQuery('');
+                  }
+                });
               },
             ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (context) => const AddEntryScreen()),
-          );
-        },
-        icon: const Icon(Icons.auto_awesome),
-        label: const Text('Nueva Historia'),
+            IconButton(
+              icon: const Icon(Icons.palette_outlined),
+              onPressed: () => _showColorPicker(context, diaryProvider),
+              tooltip: 'Color del tema',
+            ),
+            IconButton(
+              icon: Icon(
+                diaryProvider.showOnlyFavorites
+                    ? Icons.favorite
+                    : Icons.favorite_border,
+                color: diaryProvider.showOnlyFavorites ? Colors.red : null,
+              ),
+              onPressed: () => diaryProvider.toggleShowOnlyFavorites(),
+              tooltip: 'Mostrar favoritos',
+            ),
+            IconButton(
+              icon: Icon(diaryProvider.themeMode == ThemeMode.dark
+                  ? Icons.light_mode
+                  : Icons.dark_mode),
+              onPressed: () => diaryProvider.toggleTheme(),
+              tooltip: 'Cambiar tema',
+            ),
+            IconButton(
+              icon: Icon(diaryProvider.hasPin ? Icons.lock : Icons.lock_open),
+              onPressed: () => _showSetPinDialog(context),
+            ),
+          ],
+        ),
+        body: diaryProvider.entries.isEmpty
+            ? const Center(child: Text('Aún no tienes historias mágicas...'))
+            : ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount: diaryProvider.entries.length,
+                itemBuilder: (context, index) {
+                  final entry = diaryProvider.entries[index];
+                  final isLocked = entry.isLocked;
+                  return Dismissible(
+                    key: Key(entry.id),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      decoration: BoxDecoration(
+                        color: Colors.redAccent,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 20),
+                      child:
+                          const Icon(Icons.delete_sweep, color: Colors.white),
+                    ),
+                    onDismissed: (direction) {
+                      diaryProvider.deleteEntry(entry.id);
+                    },
+                    child: Card(
+                      elevation: 4,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20)),
+                      child: ListTile(
+                        leading: Text(isLocked ? '🔒' : entry.emoji,
+                            style: const TextStyle(fontSize: 28)),
+                        title: Text(
+                            isLocked ? 'Cápsula del Tiempo' : entry.title,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text(
+                            isLocked
+                                ? 'Se desbloquea el ${entry.unlockDate!.day}/${entry.unlockDate!.month}'
+                                : entry.content,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: Icon(
+                                entry.isFavorite
+                                    ? Icons.favorite
+                                    : Icons.favorite_border,
+                                color: entry.isFavorite ? Colors.red : null,
+                              ),
+                              onPressed: () =>
+                                  diaryProvider.toggleFavorite(entry.id),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.edit,
+                                  color: Colors.blueAccent),
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        AddEntryScreen(entry: entry),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        onTap: () {
+                          if (isLocked) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'Esta historia aún está viajando en el tiempo... ⏳')),
+                            );
+                          } else {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    EntryDetailScreen(entry: entry),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                  );
+                },
+              ),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const AddEntryScreen()),
+            );
+          },
+          icon: const Icon(Icons.auto_awesome),
+          label: const Text('Nueva Historia'),
+        ),
       ),
-    ),
     );
   }
 }
@@ -554,32 +607,36 @@ class _PinLockScreenState extends State<PinLockScreen> {
       data: Theme.of(context),
       duration: const Duration(milliseconds: 500),
       child: Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(40.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.lock_person, size: 80, color: Colors.deepPurple),
-              const SizedBox(height: 20),
-              const Text('Diario Protegido',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 30),
-              TextField(
-                controller: _pinController,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                textAlign: TextAlign.center,
-                decoration: const InputDecoration(hintText: 'Ingresa tu PIN'),
-                onSubmitted: (_) => _submit(),
-              ),
-              const SizedBox(height: 30),
-              ElevatedButton(onPressed: _submit, child: const Text('Desbloquear')),
-            ],
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(40.0),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.lock_person,
+                    size: 80, color: Colors.deepPurple),
+                const SizedBox(height: 20),
+                const Text('Diario Protegido',
+                    style:
+                        TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 30),
+                TextField(
+                  controller: _pinController,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  decoration:
+                      const InputDecoration(hintText: 'Ingresa tu PIN'),
+                  onSubmitted: (_) => _submit(),
+                ),
+                const SizedBox(height: 30),
+                ElevatedButton(
+                    onPressed: _submit, child: const Text('Desbloquear')),
+              ],
+            ),
           ),
         ),
       ),
-    ),
     );
   }
 }
@@ -592,21 +649,26 @@ class EntryDetailScreen extends StatelessWidget {
 
   Future<void> _shareEntryAsImage(BuildContext context) async {
     try {
-      RenderRepaintBoundary boundary = _globalKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      RenderRepaintBoundary boundary =
+          _globalKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
       ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      ByteData? byteData =
+          await image.toByteData(format: ui.ImageByteFormat.png);
       Uint8List pngBytes = byteData!.buffer.asUint8List();
 
       final directory = await getTemporaryDirectory();
-      final imagePath = await File('${directory.path}/mi_historia_magica.png').create();
+      final imagePath =
+          await File('${directory.path}/mi_historia_magica.png').create();
       await imagePath.writeAsBytes(pngBytes);
 
       if (!context.mounted) return;
-      await Share.shareXFiles([XFile(imagePath.path)], text: 'Mira mi historia mágica ✨');
+      await Share.shareXFiles([XFile(imagePath.path)],
+          text: 'Mira mi historia mágica ✨');
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo crear la imagen mágica 😔')),
+        const SnackBar(
+            content: Text('No se pudo crear la imagen mágica 😔')),
       );
     }
   }
@@ -654,75 +716,76 @@ class EntryDetailScreen extends StatelessWidget {
       data: Theme.of(context),
       duration: const Duration(milliseconds: 500),
       child: Scaffold(
-      appBar: AppBar(
-        title: const Text('Leyendo mi historia'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.share),
-            onPressed: () => _shareEntryAsImage(context),
-            tooltip: 'Compartir como imagen',
-          ),
-          IconButton(
-            icon: const Icon(Icons.format_size),
-            onPressed: () => _showFontSizeDialog(context, diaryProvider),
-            tooltip: 'Ajustar tamaño de letra',
-          ),
-        ],
-      ),
-      body: RepaintBoundary(
-        key: _globalKey,
-        child: Container(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(entry.emoji, style: const TextStyle(fontSize: 40)),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        entry.title,
-                        style: GoogleFonts.oswald(
-                          fontSize: 32,
-                          fontWeight: FontWeight.bold,
-                          color: colorScheme.primary,
+        appBar: AppBar(
+          title: const Text('Leyendo mi historia'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.share),
+              onPressed: () => _shareEntryAsImage(context),
+              tooltip: 'Compartir como imagen',
+            ),
+            IconButton(
+              icon: const Icon(Icons.format_size),
+              onPressed: () => _showFontSizeDialog(context, diaryProvider),
+              tooltip: 'Ajustar tamaño de letra',
+            ),
+          ],
+        ),
+        body: RepaintBoundary(
+          key: _globalKey,
+          child: Container(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(entry.emoji, style: const TextStyle(fontSize: 40)),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Text(
+                          entry.title,
+                          style: GoogleFonts.oswald(
+                            fontSize: 32,
+                            fontWeight: FontWeight.bold,
+                            color: colorScheme.primary,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(Icons.calendar_today, size: 16, color: colorScheme.secondary),
-                    const SizedBox(width: 8),
-                    Text(
-                      "${entry.date.day}/${entry.date.month}/${entry.date.year}",
-                      style: TextStyle(
-                        color: colorScheme.secondary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-                const Divider(height: 48),
-                Text(
-                  entry.content,
-                  style: GoogleFonts.openSans(
-                    fontSize: diaryProvider.fontSize,
-                    height: 1.6,
-                    color: colorScheme.onSurface,
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(Icons.calendar_today,
+                          size: 16, color: colorScheme.secondary),
+                      const SizedBox(width: 8),
+                      Text(
+                        "${entry.date.day}/${entry.date.month}/${entry.date.year}",
+                        style: TextStyle(
+                          color: colorScheme.secondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 48),
+                  Text(
+                    entry.content,
+                    style: GoogleFonts.openSans(
+                      fontSize: diaryProvider.fontSize,
+                      height: 1.6,
+                      color: colorScheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
     );
   }
 }
@@ -748,10 +811,12 @@ class _AddEntryScreenState extends State<AddEntryScreen> {
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.entry?.title ?? '');
-    _contentController = TextEditingController(text: widget.entry?.content ?? '');
+    _contentController =
+        TextEditingController(text: widget.entry?.content ?? '');
     _selectedEmoji = widget.entry?.emoji ?? '😊';
     _unlockDate = widget.entry?.unlockDate;
-    _confettiController = ConfettiController(duration: const Duration(seconds: 1));
+    _confettiController =
+        ConfettiController(duration: const Duration(seconds: 1));
   }
 
   @override
@@ -774,15 +839,17 @@ class _AddEntryScreenState extends State<AddEntryScreen> {
     try {
       await _audioPlayer.play(AssetSource('sounds/magic_save.mp3'));
     } catch (e) {
-      developer.log('No se pudo reproducir el sonido mágico: $e', name: 'app.diary');
+      developer.log('Error de audio: $e', name: 'app.diary', error: e);
     }
 
     if (!mounted) return;
     final provider = Provider.of<DiaryProvider>(context, listen: false);
     if (widget.entry == null) {
-      provider.addEntry(_titleController.text, _contentController.text, _selectedEmoji, unlockDate: _unlockDate);
+      provider.addEntry(_titleController.text, _contentController.text,
+          _selectedEmoji, unlockDate: _unlockDate);
     } else {
-      provider.updateEntry(widget.entry!.id, _titleController.text, _contentController.text, _selectedEmoji, unlockDate: _unlockDate);
+      provider.updateEntry(widget.entry!.id, _titleController.text,
+          _contentController.text, _selectedEmoji, unlockDate: _unlockDate);
     }
 
     if (_selectedEmoji == '✨') {
@@ -823,7 +890,9 @@ class _AddEntryScreenState extends State<AddEntryScreen> {
             duration: const Duration(milliseconds: 200),
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: isSelected ? Colors.deepPurple.withValues(alpha: 0.15) : Colors.transparent,
+              color: isSelected
+                  ? Colors.deepPurple.withAlpha(40)
+                  : Colors.transparent,
               shape: BoxShape.circle,
               border: Border.all(
                 color: isSelected ? Colors.deepPurple : Colors.transparent,
@@ -845,79 +914,92 @@ class _AddEntryScreenState extends State<AddEntryScreen> {
       data: Theme.of(context),
       duration: const Duration(milliseconds: 500),
       child: Scaffold(
-      appBar: AppBar(
-        title: Text(isEditing ? 'Editando mi historia' : 'Escribir en mi Diario'),
-      ),
-      body: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(20.0),
-        child: Column(
+        appBar: AppBar(
+          title: Text(
+              isEditing ? 'Editando mi historia' : 'Escribir en mi Diario'),
+        ),
+        body: Stack(
           children: [
-            const Text('¿Cómo te sientes hoy?', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 10),
-            _buildEmojiSelector(),
-            const SizedBox(height: 25),
-            TextField(
-              controller: _titleController,
-              decoration: InputDecoration(
-                hintText: 'Título de hoy...',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                filled: true,
-                  fillColor: Colors.deepPurple.withValues(alpha: 0.05),
-              ),
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 20),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.hourglass_empty),
-              title: const Text('¿Cápsula del Tiempo?'),
-              subtitle: Text(_unlockDate == null ? 'Sin fecha de desbloqueo' : 'Se desbloquea: ${_unlockDate!.day}/${_unlockDate!.month}/${_unlockDate!.year}'),
-              trailing: TextButton(onPressed: _pickUnlockDate, child: const Text('Configurar')),
-            ),
-            const SizedBox(height: 10),
-            Expanded(
-              child: TextField(
-                controller: _contentController,
-                maxLines: null,
-                expands: true,
-                textAlignVertical: TextAlignVertical.top,
-                decoration: InputDecoration(
-                  hintText: 'Cuéntame tu día...',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(15),
+            Padding(
+              padding: const EdgeInsets.all(20.0),
+              child: Column(
+                children: [
+                  const Text('¿Cómo te sientes hoy?',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 10),
+                  _buildEmojiSelector(),
+                  const SizedBox(height: 25),
+                  TextField(
+                    controller: _titleController,
+                    decoration: InputDecoration(
+                      hintText: 'Título de hoy...',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      filled: true,
+                      fillColor: Colors.deepPurple.withAlpha(15),
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  filled: true,
-                  fillColor: Colors.deepPurple.withValues(alpha: 0.05),
-                ),
+                  const SizedBox(height: 20),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.hourglass_empty),
+                    title: const Text('¿Cápsula del Tiempo?'),
+                    subtitle: Text(_unlockDate == null
+                        ? 'Sin fecha de desbloqueo'
+                        : 'Se desbloquea: ${_unlockDate!.day}/${_unlockDate!.month}/${_unlockDate!.year}'),
+                    trailing: TextButton(
+                        onPressed: _pickUnlockDate,
+                        child: const Text('Configurar')),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _contentController,
+                      maxLines: null,
+                      expands: true,
+                      textAlignVertical: TextAlignVertical.top,
+                      decoration: InputDecoration(
+                        hintText: 'Cuéntame tu día...',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        filled: true,
+                        fillColor: Colors.deepPurple.withAlpha(15),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: _saveEntry,
+                      child: Text(isEditing
+                          ? 'Actualizar Momento Mágico'
+                          : 'Guardar Momento Mágico'),
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _saveEntry,
-                child: Text(isEditing ? 'Actualizar Momento Mágico' : 'Guardar Momento Mágico'),
+            Align(
+              alignment: Alignment.topCenter,
+              child: ConfettiWidget(
+                confettiController: _confettiController,
+                blastDirectionality: BlastDirectionality.explosive,
+                shouldLoop: false,
+                colors: const [
+                  Colors.amber,
+                  Colors.yellow,
+                  Colors.orange,
+                  Colors.white
+                ],
               ),
             ),
           ],
         ),
       ),
-          Align(
-            alignment: Alignment.topCenter,
-            child: ConfettiWidget(
-              confettiController: _confettiController,
-              blastDirectionality: BlastDirectionality.explosive,
-              shouldLoop: false,
-              colors: const [Colors.amber, Colors.yellow, Colors.orange, Colors.white],
-            ),
-          ),
-        ],
-      ),
-    ),
     );
   }
 }
