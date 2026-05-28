@@ -1,122 +1,591 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
+import 'dart:developer' as developer;
 
 void main() {
-  runApp(const MyApp());
+  runApp(
+    ChangeNotifierProvider(
+      create: (context) => DiaryProvider()..loadEntries(),
+      child: const MyApp(),
+    ),
+  );
+}
+
+/// Modelo de datos para una entrada del diario
+class DiaryEntry {
+  final String id;
+  final String title;
+  final String content;
+  final DateTime date;
+  final String emoji;
+
+  DiaryEntry({
+    required this.id,
+    required this.title,
+    required this.content,
+    required this.date,
+    required this.emoji,
+  });
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'title': title,
+      'content': content,
+      'date': date.toIso8601String(),
+      'emoji': emoji,
+    };
+  }
+
+  factory DiaryEntry.fromMap(Map<String, dynamic> map) {
+    return DiaryEntry(
+      id: map['id'],
+      title: map['title'],
+      content: map['content'],
+      date: DateTime.parse(map['date']),
+      emoji: map['emoji'] ?? '✨',
+    );
+  }
+}
+
+class DiaryProvider with ChangeNotifier {
+  List<DiaryEntry> _entries = [];
+  String? _pin;
+  bool _isAppUnlocked = false;
+  String _searchQuery = '';
+  static const _storageKey = 'diary_entries';
+  static const _pinKey = 'diary_pin';
+
+  List<DiaryEntry> get entries {
+    if (_searchQuery.isEmpty) return [..._entries];
+    return _entries.where((e) {
+      return e.title.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+          e.content.toLowerCase().contains(_searchQuery.toLowerCase());
+    }).toList();
+  }
+
+  bool get isLocked => _pin != null && !_isAppUnlocked;
+  bool get hasPin => _pin != null;
+  String get searchQuery => _searchQuery;
+
+  void setSearchQuery(String query) {
+    _searchQuery = query;
+    notifyListeners();
+  }
+
+  bool verifyPin(String input) {
+    if (input == _pin) {
+      _isAppUnlocked = true;
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> setPin(String newPin) async {
+    _pin = newPin;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_pinKey, newPin);
+    _isAppUnlocked = true;
+    notifyListeners();
+  }
+
+  Future<void> loadEntries() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _pin = prefs.getString(_pinKey);
+      final String? entriesJson = prefs.getString(_storageKey);
+      if (entriesJson != null) {
+        final List<dynamic> decoded = json.decode(entriesJson);
+        _entries = decoded.map((item) => DiaryEntry.fromMap(item)).toList();
+        notifyListeners();
+      }
+    } catch (e) {
+      developer.log('Error cargando entradas: $e', name: 'app.diary');
+    }
+  }
+
+  Future<void> _saveToPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final String encoded = json.encode(_entries.map((e) => e.toMap()).toList());
+      await prefs.setString(_storageKey, encoded);
+    } catch (e) {
+      developer.log('Error guardando entradas: $e', name: 'app.diary');
+    }
+  }
+
+  void addEntry(String title, String content, String emoji) {
+    final newEntry = DiaryEntry(
+      id: DateTime.now().toString(),
+      title: title,
+      content: content,
+      date: DateTime.now(),
+      emoji: emoji,
+    );
+    _entries.insert(0, newEntry);
+    _saveToPrefs();
+    notifyListeners();
+  }
+
+  void updateEntry(String id, String title, String content, String emoji) {
+    final index = _entries.indexWhere((e) => e.id == id);
+    if (index != -1) {
+      _entries[index] = DiaryEntry(
+        id: id,
+        title: title,
+        content: content,
+        date: _entries[index].date,
+        emoji: emoji,
+      );
+      _saveToPrefs();
+      notifyListeners();
+    }
+  }
+
+  void deleteEntry(String id) {
+    _entries.removeWhere((entry) => entry.id == id);
+    _saveToPrefs();
+    notifyListeners();
+  }
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: Colors.deepPurple,
+      brightness: Brightness.light,
+    );
+
     return MaterialApp(
-      title: 'Flutter Demo',
+      title: 'Mi Diario Mágico',
+      debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+        useMaterial3: true,
+        colorScheme: colorScheme,
+        textTheme: GoogleFonts.openSansTextTheme(),
+        appBarTheme: AppBarTheme(
+          centerTitle: true,
+          titleTextStyle: GoogleFonts.oswald(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: colorScheme.onSurface,
+          ),
+        ),
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      home: const DiaryHomeScreen(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class DiaryHomeScreen extends StatefulWidget {
+  const DiaryHomeScreen({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<DiaryHomeScreen> createState() => _DiaryHomeScreenState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _DiaryHomeScreenState extends State<DiaryHomeScreen> {
+  bool _isSearching = false;
+  final _searchController = TextEditingController();
 
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
+  void _showSetPinDialog(BuildContext context) {
+    final controller = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Seguridad Mágica'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          obscureText: true,
+          decoration: const InputDecoration(hintText: 'Nuevo PIN (ej. 1234)'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (controller.text.isNotEmpty) {
+                Provider.of<DiaryProvider>(context, listen: false)
+                    .setPin(controller.text);
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('PIN guardado con éxito.')),
+                );
+              }
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final diaryProvider = Provider.of<DiaryProvider>(context);
+
+    if (diaryProvider.isLocked) {
+      return const PinLockScreen();
+    }
+
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: _isSearching
+            ? TextField(
+                controller: _searchController,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'Buscar historias...',
+                  border: InputBorder.none,
+                ),
+                onChanged: (value) => diaryProvider.setSearchQuery(value),
+              )
+            : const Text('✨ Mi Diario Mágico ✨'),
+        actions: [
+          IconButton(
+            icon: Icon(_isSearching ? Icons.close : Icons.search),
+            onPressed: () {
+              setState(() {
+                _isSearching = !_isSearching;
+                if (!_isSearching) {
+                  _searchController.clear();
+                  diaryProvider.setSearchQuery('');
+                }
+              });
+            },
+          ),
+          IconButton(
+            icon: Icon(diaryProvider.hasPin ? Icons.lock : Icons.lock_open),
+            onPressed: () => _showSetPinDialog(context),
+          ),
+        ],
       ),
+      body: diaryProvider.entries.isEmpty
+          ? const Center(child: Text('Aún no tienes historias mágicas...'))
+          : ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: diaryProvider.entries.length,
+              itemBuilder: (context, index) {
+                final entry = diaryProvider.entries[index];
+                return Dismissible(
+                  key: Key(entry.id),
+                  direction: DismissDirection.endToStart,
+                  background: Container(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withOpacity(0.8),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    alignment: Alignment.centerRight,
+                    padding: const EdgeInsets.only(right: 20),
+                    child: const Icon(Icons.delete_sweep, color: Colors.white),
+                  ),
+                  onDismissed: (direction) {
+                    diaryProvider.deleteEntry(entry.id);
+                  },
+                  child: Card(
+                    elevation: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20)),
+                    child: ListTile(
+                      leading: Text(entry.emoji, style: const TextStyle(fontSize: 28)),
+                      title: Text(entry.title,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text(entry.content,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.edit, color: Colors.blueAccent),
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => AddEntryScreen(entry: entry),
+                            ),
+                          );
+                        },
+                      ),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => EntryDetailScreen(entry: entry),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const AddEntryScreen()),
+          );
+        },
+        icon: const Icon(Icons.auto_awesome),
+        label: const Text('Nueva Historia'),
+      ),
+    );
+  }
+}
+
+class PinLockScreen extends StatefulWidget {
+  const PinLockScreen({super.key});
+
+  @override
+  State<PinLockScreen> createState() => _PinLockScreenState();
+}
+
+class _PinLockScreenState extends State<PinLockScreen> {
+  final _pinController = TextEditingController();
+
+  void _submit() {
+    final provider = Provider.of<DiaryProvider>(context, listen: false);
+    if (!provider.verifyPin(_pinController.text)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('PIN incorrecto.')),
+      );
+      _pinController.clear();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
       body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
+        child: Padding(
+          padding: const EdgeInsets.all(40.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.lock_person, size: 80, color: Colors.deepPurple),
+              const SizedBox(height: 20),
+              const Text('Diario Protegido',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 30),
+              TextField(
+                controller: _pinController,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                decoration: const InputDecoration(hintText: 'Ingresa tu PIN'),
+                onSubmitted: (_) => _submit(),
+              ),
+              const SizedBox(height: 30),
+              ElevatedButton(onPressed: _submit, child: const Text('Desbloquear')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class EntryDetailScreen extends StatelessWidget {
+  final DiaryEntry entry;
+
+  const EntryDetailScreen({super.key, required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Leyendo mi historia'),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24.0),
         child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text('You have pushed the button this many times:'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(entry.emoji, style: const TextStyle(fontSize: 40)),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    entry.title,
+                    style: GoogleFonts.oswald(
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.calendar_today, size: 16, color: colorScheme.secondary),
+                const SizedBox(width: 8),
+                Text(
+                  "${entry.date.day}/${entry.date.month}/${entry.date.year}",
+                  style: TextStyle(
+                    color: colorScheme.secondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 48),
             Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+              entry.content,
+              style: GoogleFonts.openSans(
+                fontSize: 18,
+                height: 1.6,
+                color: colorScheme.onSurface,
+              ),
             ),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ), // This trailing comma makes auto-formatting nicer for build methods.
+    );
+  }
+}
+
+class AddEntryScreen extends StatefulWidget {
+  final DiaryEntry? entry;
+
+  const AddEntryScreen({super.key, this.entry});
+
+  @override
+  State<AddEntryScreen> createState() => _AddEntryScreenState();
+}
+
+class _AddEntryScreenState extends State<AddEntryScreen> {
+  late final TextEditingController _titleController;
+  late final TextEditingController _contentController;
+  String _selectedEmoji = '😊';
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController = TextEditingController(text: widget.entry?.title ?? '');
+    _contentController = TextEditingController(text: widget.entry?.content ?? '');
+    _selectedEmoji = widget.entry?.emoji ?? '😊';
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _contentController.dispose();
+    super.dispose();
+  }
+
+  void _saveEntry() {
+    if (_titleController.text.isEmpty || _contentController.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Por favor, escribe algo mágico.')),
+      );
+      return;
+    }
+
+    final provider = Provider.of<DiaryProvider>(context, listen: false);
+    if (widget.entry == null) {
+      provider.addEntry(_titleController.text, _contentController.text, _selectedEmoji);
+    } else {
+      provider.updateEntry(widget.entry!.id, _titleController.text, _contentController.text, _selectedEmoji);
+    }
+    Navigator.pop(context);
+  }
+
+  Widget _buildEmojiSelector() {
+    final emojis = ['😊', '😢', '🤩', '😴', '😠', '🌈', '✨'];
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: emojis.map((emoji) {
+        final isSelected = _selectedEmoji == emoji;
+        return GestureDetector(
+          onTap: () => setState(() => _selectedEmoji = emoji),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: isSelected ? Colors.deepPurple.withOpacity(0.15) : Colors.transparent,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isSelected ? Colors.deepPurple : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: Text(emoji, style: const TextStyle(fontSize: 26)),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEditing = widget.entry != null;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isEditing ? 'Editando mi historia' : 'Escribir en mi Diario'),
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(20.0),
+        child: Column(
+          children: [
+            const Text('¿Cómo te sientes hoy?', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
+            _buildEmojiSelector(),
+            const SizedBox(height: 25),
+            TextField(
+              controller: _titleController,
+              decoration: InputDecoration(
+                hintText: 'Título de hoy...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                filled: true,
+                fillColor: Colors.deepPurple.withOpacity(0.05),
+              ),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 20),
+            Expanded(
+              child: TextField(
+                controller: _contentController,
+                maxLines: null,
+                expands: true,
+                textAlignVertical: TextAlignVertical.top,
+                decoration: InputDecoration(
+                  hintText: 'Cuéntame tu día...',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  filled: true,
+                  fillColor: Colors.deepPurple.withOpacity(0.05),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _saveEntry,
+                child: Text(isEditing ? 'Actualizar Momento Mágico' : 'Guardar Momento Mágico'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
