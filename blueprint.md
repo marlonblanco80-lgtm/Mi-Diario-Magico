@@ -26,6 +26,7 @@ Una aplicación de diario personal diseñada para niños y adolescentes. Permite
 - Filtro global en la pantalla principal para mostrar solo historias favoritas.
 - Ajuste personalizado del tamaño de fuente en la pantalla de lectura.
 - Cápsula del Tiempo: Oculta entradas hasta una fecha futura.
+- Autenticación Biométrica: Desbloqueo rápido con huella dactilar o FaceID mediante `local_auth`.
 - Exportar como Imagen: Comparte historias con un diseño elegante.
 
 ## Plan de Desarrollo Actual
