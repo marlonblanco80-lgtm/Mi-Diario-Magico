@@ -10,13 +10,19 @@ Mi Diario Mágico — Aplicación Flutter de diario personal para niños/adolesc
   - Añadidos `_syncToCloud()` y `_loadFromCloud()` en `DiaryProvider`
   - Llamadas a `_syncToCloud()` en: `addEntry`, `toggleDraft`, `updateEntry`, `toggleFavorite`
   - `_firestoreService.deleteEntry()` en `deleteEntry`
-  - `AuthGate` convertido a `StatefulWidget` que escucha `FirebaseAuth.authStateChanges()` y llama a `loadFromCloud()` al iniciar sesión
-- Eliminados imports directos de `cloud_firestore` y `firebase_auth` del provider (se usan via servicios)
+  - `AuthGate` escucha `FirebaseAuth.authStateChanges()` y carga datos al iniciar sesión
+- **Login/Registro**: Nueva `AuthScreen` con email/contraseña
+- **Barra de filtro por emoji** en la pantalla principal
+- **Indicador de sincronización**: spinner en AppBar + banner "Sincronizado con la nube"
+- **Estadísticas**: Nueva `StatsScreen` con conteos, racha, nivel, distribución de estados de ánimo, y logros
+- **Fotos**: Soporte para adjuntar imágenes desde galería (subida a Firebase Storage)
+- **Exportar/Compartir**: Menú para compartir el diario como texto
+- **Gamificación**: 10 logros desbloqueables con XP, persistencia
+- **Notificaciones**: Recordatorio diario configurable con hora
+- **Cierre de sesión** desde el menú
 
-### Pendiente / Posibles próximos pasos
-- Crear pantalla de inicio de sesión/registro con email para habilitar la sincronización
+### Pendiente / Ideas futuras
 - Manejar conflictos entre datos locales y en la nube (merge)
-- Indicador visual de sincronización en la UI
-- Sincronización en segundo plano / periodic sync
-- Soporte para compartir entradas
-- Pruebas de la funcionalidad de sincronización
+- Sincronización en segundo plano
+- Búsqueda por texto completo más avanzada
+- Más opciones de personalización (fondos, temas)
