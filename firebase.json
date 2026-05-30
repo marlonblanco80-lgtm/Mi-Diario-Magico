@@ -1,17 +1,1 @@
-{
-  "hosting": {
-    "public": "build/web",
-    "trailingSlash": false,
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ],
-    "rewrites": [
-      {
-        "source": "**",
-        "destination": "/index.html"
-      }
-    ]
-  }
-}
+{"hosting":{"public":"build/web","trailingSlash":false,"ignore":["firebase.json","**/.*","**/node_modules/**"],"rewrites":[{"source":"**","destination":"/index.html"}]},"flutter":{"platforms":{"android":{"default":{"projectId":"mi-magico-diario-97512842","appId":"1:836449714594:android:b4b35f7649c25ef8f372fb","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"mi-magico-diario-97512842","configurations":{"android":"1:836449714594:android:b4b35f7649c25ef8f372fb","web":"1:836449714594:web:f80f779d1959d485f372fb"}}}}}}

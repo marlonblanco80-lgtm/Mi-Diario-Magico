@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "836449714594",
+    "project_id": "mi-magico-diario-97512842",
+    "storage_bucket": "mi-magico-diario-97512842.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:836449714594:android:b4b35f7649c25ef8f372fb",
+        "android_client_info": {
+          "package_name": "com.example.myapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCHWod1THenBpDXqlDj-AVHR06TC1LNXp8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

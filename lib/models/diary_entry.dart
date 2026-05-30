@@ -6,7 +6,6 @@ class DiaryEntry {
   final String emoji;
   final bool isFavorite;
   final DateTime? unlockDate;
-  final List<String> tags;
   final bool isDraft;
 
   DiaryEntry({
@@ -17,7 +16,6 @@ class DiaryEntry {
     required this.emoji,
     this.isFavorite = false,
     this.unlockDate,
-    this.tags = const [],
     this.isDraft = false,
   });
 
@@ -30,7 +28,6 @@ class DiaryEntry {
       'emoji': emoji,
       'isFavorite': isFavorite,
       'unlockDate': unlockDate?.toIso8601String(),
-      'tags': tags,
       'isDraft': isDraft,
     };
   }
@@ -48,7 +45,6 @@ class DiaryEntry {
       unlockDate: map['unlockDate'] != null
           ? DateTime.parse(map['unlockDate'])
           : null,
-      tags: List<String>.from(map['tags'] ?? []),
       isDraft: map['isDraft'] ?? false,
     );
   }
@@ -62,7 +58,6 @@ class DiaryEntry {
     String? emoji,
     bool? isFavorite,
     DateTime? unlockDate,
-    List<String>? tags,
     bool? isDraft,
   }) {
     return DiaryEntry(
@@ -73,7 +68,6 @@ class DiaryEntry {
       emoji: emoji ?? this.emoji,
       isFavorite: isFavorite ?? this.isFavorite,
       unlockDate: unlockDate ?? this.unlockDate,
-      tags: tags ?? this.tags,
       isDraft: isDraft ?? this.isDraft,
     );
   }

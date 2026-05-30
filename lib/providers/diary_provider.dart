@@ -19,7 +19,6 @@ class DiaryProvider with ChangeNotifier {
   DateTime? _lockedUntil;
   String _searchQuery = '';
   ThemeMode _themeMode;
-  String? _selectedTag;
   Color _seedColor;
   double _fontSize;
   bool _showOnlyFavorites = false;
@@ -82,9 +81,6 @@ class DiaryProvider with ChangeNotifier {
     if (_showOnlyFavorites) {
       filtered = filtered.where((e) => e.isFavorite);
     }
-    if (_selectedTag != null) {
-      filtered = filtered.where((e) => e.tags.contains(_selectedTag));
-    }
     if (_searchQuery.isNotEmpty) {
       filtered = filtered.where(
         (e) =>
@@ -122,7 +118,6 @@ class DiaryProvider with ChangeNotifier {
     String content,
     String emoji, {
     DateTime? unlockDate,
-    List<String> tags = const [],
     bool isDraft = false,
   }) {
     final newEntry = DiaryEntry(
@@ -132,7 +127,6 @@ class DiaryProvider with ChangeNotifier {
       date: DateTime.now(),
       emoji: emoji,
       unlockDate: unlockDate,
-      tags: tags,
       isDraft: isDraft,
     );
     _entries.insert(0, newEntry);
@@ -176,21 +170,11 @@ class DiaryProvider with ChangeNotifier {
   double get fontSize => _fontSize;
   bool get showOnlyFavorites => _showOnlyFavorites;
   bool get showDrafts => _showDrafts;
-  String? get selectedTag => _selectedTag;
   SortMode get sortMode => _sortMode;
   int get currentStreak => _currentStreak;
   int get xp => _xp;
   int get level => (_xp / 50).floor() + 1;
   int get xpForNextLevel => 50 - (_xp % 50);
-
-  List<String> get getAllTags => _entries.fold<List<String>>([], (acc, e) {
-    for (final tag in e.tags) {
-      if (!acc.contains(tag)) {
-        acc.add(tag);
-      }
-    }
-    return acc;
-  });
 
   void deleteEntry(String id) {
     _entries.removeWhere((entry) => entry.id == id);
@@ -371,18 +355,12 @@ class DiaryProvider with ChangeNotifier {
     await _prefs.setDouble(fontSizeKey, size);
   }
 
-  void setSelectedTag(String? tag) {
-    _selectedTag = tag;
-    notifyListeners();
-  }
-
   void updateEntry(
     String id,
     String title,
     String content,
     String emoji, {
     DateTime? unlockDate,
-    List<String> tags = const [],
   }) {
     final index = _entries.indexWhere((e) => e.id == id);
     if (index != -1) {
@@ -394,7 +372,6 @@ class DiaryProvider with ChangeNotifier {
         emoji: emoji,
         isFavorite: _entries[index].isFavorite,
         unlockDate: unlockDate,
-        tags: tags,
       );
       _saveToPrefs();
       notifyListeners();
