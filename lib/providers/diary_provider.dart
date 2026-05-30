@@ -2,8 +2,6 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:math';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:path_provider/path_provider.dart';
@@ -145,6 +143,7 @@ class DiaryProvider with ChangeNotifier {
     _xp += 10;
     _prefs.setInt(_xpKey, _xp);
     _saveToPrefs();
+    _syncToCloud();
     notifyListeners();
   }
 
@@ -165,6 +164,38 @@ class DiaryProvider with ChangeNotifier {
       await _prefs.setString(storageKey, encoded);
     } catch (e) {
       developer.log('Error guardando entradas: $e', name: 'app.diary');
+    }
+  }
+
+  Future<void> _syncToCloud() async {
+    if (!_authService.isSignedIn || _syncing) return;
+    _syncing = true;
+    try {
+      for (final entry in _entries) {
+        await _firestoreService.saveEntry(entry);
+      }
+    } catch (e) {
+      developer.log('Error syncing to cloud: $e', name: 'app.diary');
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  Future<void> loadFromCloud() => _loadFromCloud();
+
+  Future<void> _loadFromCloud() async {
+    if (!_authService.isSignedIn) return;
+    try {
+      final cloudEntries = await _firestoreService.loadEntries();
+      if (cloudEntries.isNotEmpty) {
+        _entries.clear();
+        _entries.addAll(cloudEntries);
+      _saveToPrefs();
+      _syncToCloud();
+      notifyListeners();
+      }
+    } catch (e) {
+      developer.log('Error loading from cloud: $e', name: 'app.diary');
     }
   }
 
@@ -190,6 +221,7 @@ class DiaryProvider with ChangeNotifier {
   void deleteEntry(String id) {
     _entries.removeWhere((entry) => entry.id == id);
     _saveToPrefs();
+    _firestoreService.deleteEntry(id);
     notifyListeners();
   }
 
@@ -385,6 +417,7 @@ class DiaryProvider with ChangeNotifier {
         unlockDate: unlockDate,
       );
       _saveToPrefs();
+      _syncToCloud();
       notifyListeners();
     }
   }
@@ -395,6 +428,7 @@ class DiaryProvider with ChangeNotifier {
       final entry = _entries[index];
       _entries[index] = entry.copyWith(isFavorite: !entry.isFavorite);
       _saveToPrefs();
+      _syncToCloud();
       notifyListeners();
     }
   }
