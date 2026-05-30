@@ -1,7 +1,13 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../models/diary_entry.dart';
 import '../providers/diary_provider.dart';
+import '../services/notification_service.dart';
+import '../services/storage_service.dart';
+import 'stats_screen.dart';
 
 class DiaryHomeScreen extends StatelessWidget {
   const DiaryHomeScreen({super.key});
@@ -14,11 +20,14 @@ class DiaryHomeScreen extends StatelessWidget {
           appBar: AppBar(
             title: const Text('Mi Diario Mágico'),
             actions: [
+              if (provider.syncing)
+                const Padding(
+                  padding: EdgeInsets.only(right: 8),
+                  child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                ),
               IconButton(
                 icon: Icon(
-                  provider.searchQuery.isEmpty
-                      ? Icons.search
-                      : Icons.search_off,
+                  provider.searchQuery.isEmpty ? Icons.search : Icons.search_off,
                 ),
                 onPressed: () {
                   if (provider.searchQuery.isNotEmpty) {
@@ -30,9 +39,7 @@ class DiaryHomeScreen extends StatelessWidget {
               ),
               IconButton(
                 icon: Icon(
-                  provider.showOnlyFavorites
-                      ? Icons.favorite
-                      : Icons.favorite_border,
+                  provider.showOnlyFavorites ? Icons.favorite : Icons.favorite_border,
                   color: provider.showOnlyFavorites ? Colors.red : null,
                 ),
                 onPressed: () => provider.toggleShowOnlyFavorites(),
@@ -43,61 +50,75 @@ class DiaryHomeScreen extends StatelessWidget {
                 onSelected: (mode) => provider.setSortMode(mode),
                 icon: const Icon(Icons.sort),
                 itemBuilder: (context) => [
-                  const PopupMenuItem(
-                    value: SortMode.newest,
-                    child: Text('Más recientes'),
-                  ),
-                  const PopupMenuItem(
-                    value: SortMode.oldest,
-                    child: Text('Más antiguos'),
-                  ),
-                  const PopupMenuItem(
-                    value: SortMode.alphabetical,
-                    child: Text('Alfabético'),
-                  ),
-                  const PopupMenuItem(
-                    value: SortMode.favoritesFirst,
-                    child: Text('Favoritos primero'),
-                  ),
+                  const PopupMenuItem(value: SortMode.newest, child: Text('Más recientes')),
+                  const PopupMenuItem(value: SortMode.oldest, child: Text('Más antiguos')),
+                  const PopupMenuItem(value: SortMode.alphabetical, child: Text('Alfabético')),
+                  const PopupMenuItem(value: SortMode.favoritesFirst, child: Text('Favoritos primero')),
+                ],
+              ),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert),
+                onSelected: (v) async {
+                  if (v == 'stats') {
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const StatsScreen()));
+                  } else if (v == 'export') {
+                    await Share.share(provider.exportText, subject: 'Mi Diario Mágico');
+                  } else if (v == 'reminder') {
+                    _showReminderSettings(context);
+                  } else if (v == 'signout') {
+                    await provider.signOut();
+                  }
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: 'stats', child: ListTile(leading: Icon(Icons.bar_chart), title: Text('Estadísticas'))),
+                  const PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.share), title: Text('Compartir diario'))),
+                  const PopupMenuItem(value: 'reminder', child: ListTile(leading: Icon(Icons.notifications), title: Text('Recordatorio'))),
+                  if (provider.authService.isSignedIn)
+                    const PopupMenuItem(value: 'signout', child: ListTile(leading: Icon(Icons.logout), title: Text('Cerrar sesión'))),
                 ],
               ),
               IconButton(
-                icon: Icon(
-                  provider.themeMode == ThemeMode.dark
-                      ? Icons.light_mode
-                      : Icons.dark_mode,
-                ),
+                icon: Icon(provider.themeMode == ThemeMode.dark ? Icons.light_mode : Icons.dark_mode),
                 onPressed: () => provider.toggleTheme(),
                 tooltip: 'Cambiar tema',
               ),
             ],
           ),
-          body: provider.entries.isEmpty
-              ? _EmptyState(
-                  hasFilters: provider.searchQuery.isNotEmpty ||
-                      provider.showOnlyFavorites,
-                  onClearFilters: () {
-                    provider.setSearchQuery('');
-                    if (provider.showOnlyFavorites) {
-                      provider.toggleShowOnlyFavorites();
-                    }
-                  },
-                )
-              : Column(
-                  children: [
-                    _StatsHeader(provider: provider),
-                    Expanded(
-                      child: ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 80),
-                        itemCount: provider.entries.length,
-                        itemBuilder: (context, index) {
-                          final entry = provider.entries[index];
-                          return _EntryCard(entry: entry);
+          body: Column(
+            children: [
+              _EmojiFilterBar(provider: provider),
+              if (provider.authService.isSignedIn)
+                _SyncBanner(provider: provider),
+              provider.entries.isEmpty
+                  ? Expanded(
+                      child: _EmptyState(
+                        hasFilters: provider.searchQuery.isNotEmpty || provider.showOnlyFavorites || provider.emojiFilter != null,
+                        onClearFilters: () {
+                          provider.setSearchQuery('');
+                          if (provider.showOnlyFavorites) provider.toggleShowOnlyFavorites();
+                          if (provider.emojiFilter != null) provider.setEmojiFilter(provider.emojiFilter);
                         },
                       ),
+                    )
+                  : Expanded(
+                      child: Column(
+                        children: [
+                          _StatsHeader(provider: provider),
+                          Expanded(
+                            child: ListView.builder(
+                              padding: const EdgeInsets.only(bottom: 80),
+                              itemCount: provider.entries.length,
+                              itemBuilder: (context, index) {
+                                final entry = provider.entries[index];
+                                return _EntryCard(entry: entry);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
+            ],
+          ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed: () => _showFormDialog(context, provider),
             icon: const Icon(Icons.add),
@@ -109,19 +130,86 @@ class DiaryHomeScreen extends StatelessWidget {
   }
 
   void _showSearch(BuildContext context, DiaryProvider provider) {
-    showSearch(
-      context: context,
-      delegate: _DiarySearchDelegate(provider),
-    );
+    showSearch(context: context, delegate: _DiarySearchDelegate(provider));
   }
 
-  void _showFormDialog(BuildContext context, DiaryProvider provider,
-      {DiaryEntry? entry}) {
+  void _showFormDialog(BuildContext context, DiaryProvider provider, {DiaryEntry? entry}) {
+    showDialog(context: context, builder: (context) => _EntryFormDialog(provider: provider, entry: entry));
+  }
+
+  Future<void> _showReminderSettings(BuildContext context) async {
+    final enabled = await NotificationService.isEnabled();
+    final time = await NotificationService.getTime();
+    if (!context.mounted) return;
     showDialog(
       context: context,
-      builder: (context) => _EntryFormDialog(
-        provider: provider,
-        entry: entry,
+      builder: (ctx) => _ReminderDialog(enabled: enabled, currentTime: time),
+    );
+  }
+}
+
+class _SyncBanner extends StatelessWidget {
+  final DiaryProvider provider;
+  const _SyncBanner({required this.provider});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: Row(
+        children: [
+          Icon(Icons.cloud_done, size: 16, color: Theme.of(context).colorScheme.onPrimaryContainer),
+          const SizedBox(width: 8),
+          Text(
+            'Sincronizado con la nube',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onPrimaryContainer),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmojiFilterBar extends StatelessWidget {
+  final DiaryProvider provider;
+  const _EmojiFilterBar({required this.provider});
+
+  static const _emojis = ['✨', '😊', '😢', '😡', '🎉', '🥰', '😴', '🤔', '🌟', '💪', '🎂', '🏆', '📚', '🎵', '🌈', '🌙'];
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAny = provider.allEntries.any((e) => _emojis.contains(e.emoji));
+    if (!hasAny && provider.emojiFilter == null) return const SizedBox.shrink();
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          if (provider.emojiFilter != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ActionChip(
+                label: const Text('✕'),
+                onPressed: () => provider.setEmojiFilter(provider.emojiFilter),
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+          ..._emojis.where((e) => provider.allEntries.any((entry) => entry.emoji == e)).map((emoji) {
+            final selected = provider.emojiFilter == emoji;
+            return Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ChoiceChip(
+                label: Text(emoji, style: const TextStyle(fontSize: 18)),
+                selected: selected,
+                onSelected: (_) => provider.setEmojiFilter(emoji),
+                visualDensity: VisualDensity.compact,
+              ),
+            );
+          }),
+        ],
       ),
     );
   }
@@ -129,7 +217,6 @@ class DiaryHomeScreen extends StatelessWidget {
 
 class _StatsHeader extends StatelessWidget {
   final DiaryProvider provider;
-
   const _StatsHeader({required this.provider});
 
   @override
@@ -139,26 +226,15 @@ class _StatsHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
-          _StatChip(
-            icon: Icons.local_fire_department,
-            label: 'Racha: ${provider.currentStreak} días',
-            color: Colors.orange,
-          ),
+          _StatChip(icon: Icons.local_fire_department, label: 'Racha: ${provider.currentStreak} días', color: Colors.orange),
           const SizedBox(width: 12),
-          _StatChip(
-            icon: Icons.auto_awesome,
-            label: 'Nv. ${provider.level}',
-            color: Colors.purple,
-          ),
+          _StatChip(icon: Icons.auto_awesome, label: 'Nv. ${provider.level}', color: Colors.purple),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${provider.xp % 50}/${provider.xpForNextLevel} XP',
-                  style: theme.textTheme.bodySmall,
-                ),
+                Text('${provider.xp % 50}/${provider.xpForNextLevel} XP', style: theme.textTheme.bodySmall),
                 const SizedBox(height: 2),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
@@ -166,9 +242,7 @@ class _StatsHeader extends StatelessWidget {
                     value: (provider.xp % 50) / 50.0,
                     minHeight: 6,
                     backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                    valueColor: AlwaysStoppedAnimation(
-                      theme.colorScheme.primary,
-                    ),
+                    valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
                   ),
                 ),
               ],
@@ -184,21 +258,13 @@ class _StatChip extends StatelessWidget {
   final IconData icon;
   final String label;
   final Color color;
-
-  const _StatChip({
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
+  const _StatChip({required this.icon, required this.label, required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(25),
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: BoxDecoration(color: color.withAlpha(25), borderRadius: BorderRadius.circular(16)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -213,7 +279,6 @@ class _StatChip extends StatelessWidget {
 
 class _EntryCard extends StatelessWidget {
   final DiaryEntry entry;
-
   const _EntryCard({required this.entry});
 
   @override
@@ -242,16 +307,28 @@ class _EntryCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               decoration: isLocked ? TextDecoration.lineThrough : null,
-              color: isLocked
-                  ? theme.colorScheme.onSurface.withAlpha(128)
-                  : null,
+              color: isLocked ? theme.colorScheme.onSurface.withAlpha(128) : null,
             ),
           ),
-          subtitle: Text(
-            _formatDate(entry.date),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurface.withAlpha(150),
-            ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _formatDate(entry.date),
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurface.withAlpha(150)),
+              ),
+              if (entry.imageUrl != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.image, size: 14, color: theme.colorScheme.primary),
+                      const SizedBox(width: 4),
+                      Text('1 foto', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
+                    ],
+                  ),
+                ),
+            ],
           ),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
@@ -262,10 +339,7 @@ class _EntryCard extends StatelessWidget {
                 tooltip: 'Editar',
               ),
               IconButton(
-                icon: Icon(
-                  entry.isFavorite ? Icons.favorite : Icons.favorite_border,
-                  color: entry.isFavorite ? Colors.red : null,
-                ),
+                icon: Icon(entry.isFavorite ? Icons.favorite : Icons.favorite_border, color: entry.isFavorite ? Colors.red : null),
                 onPressed: () => provider.toggleFavorite(entry.id),
               ),
             ],
@@ -281,30 +355,23 @@ class _EntryCard extends StatelessWidget {
     final today = DateTime(now.year, now.month, now.day);
     final entryDate = DateTime(date.year, date.month, date.day);
     final diff = today.difference(entryDate).inDays;
-
     if (diff == 0) return 'Hoy';
     if (diff == 1) return 'Ayer';
     if (diff < 7) return 'Hace $diff días';
     return '${date.day}/${date.month}/${date.year}';
   }
 
-  Future<bool> _confirmDelete(
-      BuildContext context, DiaryProvider provider) async {
+  Future<bool> _confirmDelete(BuildContext context, DiaryProvider provider) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('¿Eliminar entrada?'),
         content: Text('¿Estás seguro de eliminar "${entry.title}"?'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
             child: const Text('Eliminar'),
           ),
         ],
@@ -319,48 +386,22 @@ class _EntryCard extends StatelessWidget {
 
   void _showEditDialog(BuildContext context, DiaryProvider provider) {
     if (entry.isLocked) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'No se puede editar una entrada bloqueada.'),
-        ),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No se puede editar una entrada bloqueada.')));
       return;
     }
-    showDialog(
-      context: context,
-      builder: (context) => _EntryFormDialog(
-        provider: provider,
-        entry: entry,
-      ),
-    );
+    showDialog(context: context, builder: (context) => _EntryFormDialog(provider: provider, entry: entry));
   }
 
   void _showDetailDialog(BuildContext context, DiaryEntry entry) {
     if (entry.isLocked) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Esta entrada está bloqueada hasta la fecha de apertura.'),
-        ),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Esta entrada está bloqueada hasta la fecha de apertura.')));
       return;
     }
     final provider = Provider.of<DiaryProvider>(context, listen: false);
-    showDialog<String>(
-      context: context,
-      builder: (ctx) =>
-          _EntryDetailDialog(entry: entry, provider: provider),
-    ).then((action) {
+    showDialog<String>(context: context, builder: (ctx) => _EntryDetailDialog(entry: entry, provider: provider)).then((action) {
       if (!context.mounted) return;
       if (action == 'edit') {
-        showDialog(
-          context: context,
-          builder: (ctx) => _EntryFormDialog(
-            provider: provider,
-            entry: entry,
-          ),
-        );
+        showDialog(context: context, builder: (ctx) => _EntryFormDialog(provider: provider, entry: entry));
       }
     });
   }
@@ -369,11 +410,7 @@ class _EntryCard extends StatelessWidget {
 class _EmptyState extends StatelessWidget {
   final bool hasFilters;
   final VoidCallback onClearFilters;
-
-  const _EmptyState({
-    required this.hasFilters,
-    required this.onClearFilters,
-  });
+  const _EmptyState({required this.hasFilters, required this.onClearFilters});
 
   @override
   Widget build(BuildContext context) {
@@ -386,28 +423,15 @@ class _EmptyState extends StatelessWidget {
           children: [
             const Text('📖', style: TextStyle(fontSize: 64)),
             const SizedBox(height: 16),
-            Text(
-              hasFilters
-                  ? 'No hay entradas que coincidan'
-                  : 'Tu diario está vacío',
-              style: theme.textTheme.titleLarge,
-            ),
+            Text(hasFilters ? 'No hay entradas que coincidan' : 'Tu diario está vacío', style: theme.textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(
-              hasFilters
-                  ? 'Intenta con otros filtros'
-                  : 'Toca el botón + para crear tu primera entrada',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurface.withAlpha(150),
-              ),
+              hasFilters ? 'Intenta con otros filtros' : 'Toca el botón + para crear tu primera entrada',
+              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurface.withAlpha(150)),
             ),
             if (hasFilters) ...[
               const SizedBox(height: 16),
-              FilledButton.tonalIcon(
-                onPressed: onClearFilters,
-                icon: const Icon(Icons.clear_all),
-                label: const Text('Limpiar filtros'),
-              ),
+              FilledButton.tonalIcon(onPressed: onClearFilters, icon: const Icon(Icons.clear_all), label: const Text('Limpiar filtros')),
             ],
           ],
         ),
@@ -418,26 +442,16 @@ class _EmptyState extends StatelessWidget {
 
 class _DiarySearchDelegate extends SearchDelegate<String?> {
   final DiaryProvider provider;
-
   _DiarySearchDelegate(this.provider);
 
   @override
   List<Widget>? buildActions(BuildContext context) {
-    return [
-      if (query.isNotEmpty)
-        IconButton(
-          icon: const Icon(Icons.clear),
-          onPressed: () => query = '',
-        ),
-    ];
+    return [if (query.isNotEmpty) IconButton(icon: const Icon(Icons.clear), onPressed: () => query = '')];
   }
 
   @override
   Widget? buildLeading(BuildContext context) {
-    return IconButton(
-      icon: const Icon(Icons.arrow_back),
-      onPressed: () => close(context, null),
-    );
+    return IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => close(context, null));
   }
 
   @override
@@ -448,19 +462,13 @@ class _DiarySearchDelegate extends SearchDelegate<String?> {
   }
 
   @override
-  Widget buildSuggestions(BuildContext context) {
-    return const SizedBox.shrink();
-  }
+  Widget buildSuggestions(BuildContext context) => const SizedBox.shrink();
 }
 
 class _EntryFormDialog extends StatefulWidget {
   final DiaryProvider provider;
   final DiaryEntry? entry;
-
-  const _EntryFormDialog({
-    required this.provider,
-    this.entry,
-  });
+  const _EntryFormDialog({required this.provider, this.entry});
 
   @override
   State<_EntryFormDialog> createState() => _EntryFormDialogState();
@@ -471,11 +479,9 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
   late final TextEditingController _contentController;
   late String _selectedEmoji;
   bool _isDraft = false;
+  File? _selectedImage;
 
-  static const _emojis = [
-    '✨', '😊', '😢', '😡', '🎉', '🥰', '😴', '🤔',
-    '🌟', '💪', '🎂', '🏆', '📚', '🎵', '🌈', '🌙',
-  ];
+  static const _emojis = ['✨', '😊', '😢', '😡', '🎉', '🥰', '😴', '🤔', '🌟', '💪', '🎂', '🏆', '📚', '🎵', '🌈', '🌙'];
 
   bool get _isEditing => widget.entry != null;
 
@@ -483,8 +489,7 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.entry?.title ?? '');
-    _contentController =
-        TextEditingController(text: widget.entry?.content ?? '');
+    _contentController = TextEditingController(text: widget.entry?.content ?? '');
     _selectedEmoji = widget.entry?.emoji ?? '✨';
   }
 
@@ -493,6 +498,11 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
     _titleController.dispose();
     _contentController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImage() async {
+    final file = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1024);
+    if (file != null) setState(() => _selectedImage = File(file.path));
   }
 
   @override
@@ -504,8 +514,7 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Estado de ánimo',
-                style: Theme.of(context).textTheme.labelLarge),
+            Text('Estado de ánimo', style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -522,16 +531,32 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
             const SizedBox(height: 16),
             Row(
               children: [
+                OutlinedButton.icon(
+                  icon: Icon(Icons.image, size: 18),
+                  label: Text(_selectedImage != null ? 'Cambiar foto' : 'Añadir foto'),
+                  onPressed: _pickImage,
+                ),
+                if (_selectedImage != null) ...[
+                  const SizedBox(width: 8),
+                  Icon(Icons.check, size: 18, color: Colors.green),
+                ],
+              ],
+            ),
+            if (_selectedImage != null) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.file(_selectedImage!, height: 100, width: double.infinity, fit: BoxFit.cover),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
                 const Icon(Icons.spellcheck, size: 16),
                 const SizedBox(width: 4),
                 Text(
                   'Corrector ortográfico activado',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .onSurface
-                            .withAlpha(120),
-                      ),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurface.withAlpha(120)),
                 ),
               ],
             ),
@@ -539,19 +564,13 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
             TextField(
               controller: _titleController,
               spellCheckConfiguration: const SpellCheckConfiguration(),
-              decoration: const InputDecoration(
-                labelText: 'Título',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Título', border: OutlineInputBorder()),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _contentController,
               spellCheckConfiguration: const SpellCheckConfiguration(),
-              decoration: const InputDecoration(
-                labelText: 'Contenido',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Contenido', border: OutlineInputBorder()),
               maxLines: 5,
             ),
             const SizedBox(height: 12),
@@ -568,48 +587,45 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: _save,
-          child: Text(_isEditing ? 'Guardar cambios' : 'Guardar'),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(onPressed: _save, child: Text(_isEditing ? 'Guardar cambios' : 'Guardar')),
       ],
     );
   }
 
   void _save() {
     if (_titleController.text.trim().isEmpty) return;
-
     if (_isEditing) {
       widget.provider.updateEntry(
-        widget.entry!.id,
-        _titleController.text.trim(),
-        _contentController.text.trim(),
-        _selectedEmoji,
+        widget.entry!.id, _titleController.text.trim(), _contentController.text.trim(), _selectedEmoji,
       );
     } else {
       widget.provider.addEntry(
-        _titleController.text.trim(),
-        _contentController.text.trim(),
-        _selectedEmoji,
+        _titleController.text.trim(), _contentController.text.trim(), _selectedEmoji,
         isDraft: _isDraft,
       );
     }
+    _uploadImageIfNeeded();
     Navigator.pop(context);
+  }
+
+  Future<void> _uploadImageIfNeeded() async {
+    if (_selectedImage == null) return;
+    final provider = widget.provider;
+    if (!provider.authService.isSignedIn) return;
+    final entry = provider.allEntries.firstOrNull;
+    if (entry == null) return;
+    final url = await StorageService().uploadImage(entry.id, _selectedImage!);
+    if (url != null && mounted) {
+      provider.updateEntry(entry.id, entry.title, entry.content, entry.emoji, imageUrl: url);
+    }
   }
 }
 
 class _EntryDetailDialog extends StatelessWidget {
   final DiaryEntry entry;
   final DiaryProvider provider;
-
-  const _EntryDetailDialog({
-    required this.entry,
-    required this.provider,
-  });
+  const _EntryDetailDialog({required this.entry, required this.provider});
 
   @override
   Widget build(BuildContext context) {
@@ -629,41 +645,27 @@ class _EntryDetailDialog extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        entry.title,
-                        style: theme.textTheme.titleLarge,
-                      ),
-                      Text(
-                        '${entry.date.day}/${entry.date.month}/${entry.date.year}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurface.withAlpha(150),
-                        ),
-                      ),
+                      Text(entry.title, style: theme.textTheme.titleLarge),
+                      Text('${entry.date.day}/${entry.date.month}/${entry.date.year}', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurface.withAlpha(150))),
                     ],
                   ),
                 ),
+                IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => Navigator.pop(context, 'edit'), tooltip: 'Editar'),
                 IconButton(
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => Navigator.pop(context, 'edit'),
-                  tooltip: 'Editar',
-                ),
-                IconButton(
-                  icon: Icon(
-                    entry.isFavorite ? Icons.favorite : Icons.favorite_border,
-                    color: entry.isFavorite ? Colors.red : null,
-                  ),
-                  onPressed: () {
-                    provider.toggleFavorite(entry.id);
-                    Navigator.pop(context);
-                  },
+                  icon: Icon(entry.isFavorite ? Icons.favorite : Icons.favorite_border, color: entry.isFavorite ? Colors.red : null),
+                  onPressed: () { provider.toggleFavorite(entry.id); Navigator.pop(context); },
                 ),
               ],
             ),
+            if (entry.imageUrl != null) ...[
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.network(entry.imageUrl!, height: 200, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+              ),
+            ],
             const Divider(height: 24),
-            Text(
-              entry.content,
-              style: theme.textTheme.bodyLarge,
-            ),
+            Text(entry.content, style: theme.textTheme.bodyLarge),
             const SizedBox(height: 16),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -672,14 +674,9 @@ class _EntryDetailDialog extends StatelessWidget {
                   icon: const Icon(Icons.delete_outline, size: 18),
                   label: const Text('Eliminar'),
                   onPressed: () => _confirmDeleteFromDetail(context),
-                  style: TextButton.styleFrom(
-                    foregroundColor: theme.colorScheme.error,
-                  ),
+                  style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
                 ),
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cerrar'),
-                ),
+                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar')),
               ],
             ),
           ],
@@ -695,15 +692,10 @@ class _EntryDetailDialog extends StatelessWidget {
         title: const Text('¿Eliminar entrada?'),
         content: Text('¿Estás seguro de eliminar "${entry.title}"?'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
             child: const Text('Eliminar'),
           ),
         ],
@@ -713,5 +705,66 @@ class _EntryDetailDialog extends StatelessWidget {
       provider.deleteEntry(entry.id);
       Navigator.pop(context);
     }
+  }
+}
+
+class _ReminderDialog extends StatefulWidget {
+  final bool enabled;
+  final TimeOfDay? currentTime;
+  const _ReminderDialog({required this.enabled, this.currentTime});
+
+  @override
+  State<_ReminderDialog> createState() => _ReminderDialogState();
+}
+
+class _ReminderDialogState extends State<_ReminderDialog> {
+  late bool _enabled;
+  late TimeOfDay _time;
+
+  @override
+  void initState() {
+    super.initState();
+    _enabled = widget.enabled;
+    _time = widget.currentTime ?? const TimeOfDay(hour: 20, minute: 0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Recordatorio diario'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SwitchListTile(
+            title: const Text('Recordatorio activado'),
+            subtitle: const Text('Recibe una notificación cada día'),
+            value: _enabled,
+            onChanged: (v) => setState(() => _enabled = v),
+          ),
+          if (_enabled) ...[
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.access_time),
+              title: const Text('Hora del recordatorio'),
+              trailing: Text(_time.format(context)),
+              onTap: () async {
+                final picked = await showTimePicker(context: context, initialTime: _time);
+                if (picked != null) setState(() => _time = picked);
+              },
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        FilledButton(
+          onPressed: () {
+            NotificationService.setEnabled(_enabled, time: _enabled ? _time : null);
+            Navigator.pop(context);
+          },
+          child: const Text('Guardar'),
+        ),
+      ],
+    );
   }
 }

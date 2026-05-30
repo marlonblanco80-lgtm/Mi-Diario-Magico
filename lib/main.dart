@@ -10,6 +10,7 @@ import 'firebase_options.dart';
 import 'models/diary_entry.dart';
 import 'providers/diary_provider.dart';
 import 'screens/auth_gate.dart';
+import 'services/notification_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,6 +18,8 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  await NotificationService.init();
 
   final prefs = await SharedPreferences.getInstance();
   final pin = prefs.getString(DiaryProvider.pinKey);

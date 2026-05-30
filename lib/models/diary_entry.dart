@@ -7,6 +7,7 @@ class DiaryEntry {
   final bool isFavorite;
   final DateTime? unlockDate;
   final bool isDraft;
+  final String? imageUrl;
 
   DiaryEntry({
     required this.id,
@@ -17,6 +18,7 @@ class DiaryEntry {
     this.isFavorite = false,
     this.unlockDate,
     this.isDraft = false,
+    this.imageUrl,
   });
 
   Map<String, dynamic> toMap() {
@@ -29,6 +31,7 @@ class DiaryEntry {
       'isFavorite': isFavorite,
       'unlockDate': unlockDate?.toIso8601String(),
       'isDraft': isDraft,
+      'imageUrl': imageUrl,
     };
   }
 
@@ -46,6 +49,7 @@ class DiaryEntry {
           ? DateTime.parse(map['unlockDate'])
           : null,
       isDraft: map['isDraft'] ?? false,
+      imageUrl: map['imageUrl'],
     );
   }
 
@@ -59,6 +63,7 @@ class DiaryEntry {
     bool? isFavorite,
     DateTime? unlockDate,
     bool? isDraft,
+    String? imageUrl,
   }) {
     return DiaryEntry(
       id: id,
@@ -69,6 +74,7 @@ class DiaryEntry {
       isFavorite: isFavorite ?? this.isFavorite,
       unlockDate: unlockDate ?? this.unlockDate,
       isDraft: isDraft ?? this.isDraft,
+      imageUrl: imageUrl ?? this.imageUrl,
     );
   }
 }

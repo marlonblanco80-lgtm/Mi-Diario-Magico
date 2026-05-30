@@ -25,6 +25,8 @@ class DiaryProvider with ChangeNotifier {
   double _fontSize;
   bool _showOnlyFavorites = false;
   bool _showDrafts = false;
+  String? _emojiFilter;
+  final Set<String> _unlockedAchievements = {};
   SortMode _sortMode = SortMode.newest;
   DateTime _lastActivity = DateTime.now();
   int _currentStreak = 0;
@@ -43,6 +45,7 @@ class DiaryProvider with ChangeNotifier {
   static const _streakKey = 'diary_streak';
   static const _lastEntryDateKey = 'diary_last_entry_date';
   static const _xpKey = 'diary_xp';
+  static const _achievementsKey = 'diary_achievements';
   static const _autoLockMinutes = 5;
 
   final AuthService _authService = AuthService();
@@ -75,12 +78,17 @@ class DiaryProvider with ChangeNotifier {
              DateTime.now().millisecondsSinceEpoch,
        ),
        _currentStreak = prefs.getInt(_streakKey) ?? 0,
-       _xp = prefs.getInt(_xpKey) ?? 0,
+        _xp = prefs.getInt(_xpKey) ?? 0,
        _lastEntryDate = prefs.getInt(_lastEntryDateKey) != null
            ? DateTime.fromMillisecondsSinceEpoch(
                prefs.getInt(_lastEntryDateKey)!,
              )
-           : null;
+           : null {
+    _unlockedAchievements.addAll(
+      (prefs.getStringList(_achievementsKey) ?? [])
+          .where((k) => achievements.containsKey(k)),
+    );
+  }
 
   List<DiaryEntry> get entries {
     Iterable<DiaryEntry> filtered = _entries;
@@ -89,6 +97,9 @@ class DiaryProvider with ChangeNotifier {
     }
     if (_showOnlyFavorites) {
       filtered = filtered.where((e) => e.isFavorite);
+    }
+    if (_emojiFilter != null) {
+      filtered = filtered.where((e) => e.emoji == _emojiFilter);
     }
     if (_searchQuery.isNotEmpty) {
       filtered = filtered.where(
@@ -144,6 +155,7 @@ class DiaryProvider with ChangeNotifier {
     _prefs.setInt(_xpKey, _xp);
     _saveToPrefs();
     _syncToCloud();
+    _checkAchievements();
     notifyListeners();
   }
 
@@ -212,7 +224,22 @@ class DiaryProvider with ChangeNotifier {
   double get fontSize => _fontSize;
   bool get showOnlyFavorites => _showOnlyFavorites;
   bool get showDrafts => _showDrafts;
+  String? get emojiFilter => _emojiFilter;
+  Set<String> get unlockedAchievements => _unlockedAchievements;
   SortMode get sortMode => _sortMode;
+
+  static const achievements = {
+    'first_entry': {'emoji': '🌟', 'title': 'Primera entrada', 'desc': 'Escribe tu primera entrada', 'xp': 10},
+    'streak_3': {'emoji': '🔥', 'title': 'Racha de 3 días', 'desc': 'Escribe 3 días seguidos', 'xp': 20},
+    'streak_7': {'emoji': '💫', 'title': 'Racha de 7 días', 'desc': 'Escribe 7 días seguidos', 'xp': 50},
+    'streak_30': {'emoji': '🏆', 'title': 'Racha de 30 días', 'desc': 'Escribe 30 días seguidos', 'xp': 200},
+    'entries_10': {'emoji': '📝', 'title': '10 entradas', 'desc': 'Crea 10 entradas', 'xp': 30},
+    'entries_50': {'emoji': '📚', 'title': '50 entradas', 'desc': 'Crea 50 entradas', 'xp': 100},
+    'entries_100': {'emoji': '👑', 'title': '100 entradas', 'desc': 'Crea 100 entradas', 'xp': 300},
+    'favorites_5': {'emoji': '❤️', 'title': '5 favoritos', 'desc': 'Marca 5 entradas como favoritas', 'xp': 25},
+    'draft_first': {'emoji': '✏️', 'title': 'Borrador', 'desc': 'Guarda tu primer borrador', 'xp': 5},
+    'time_capsule': {'emoji': '⏰', 'title': 'Cápsula del tiempo', 'desc': 'Crea una entrada con fecha futura', 'xp': 15},
+  };
   int get currentStreak => _currentStreak;
   int get xp => _xp;
   int get level => (_xp / 50).floor() + 1;
@@ -265,6 +292,39 @@ class DiaryProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  void setEmojiFilter(String? emoji) {
+    _emojiFilter = _emojiFilter == emoji ? null : emoji;
+    notifyListeners();
+  }
+
+  Future<void> signOut() async {
+    await _authService.signOut();
+    _isAppUnlocked = false;
+    notifyListeners();
+  }
+
+  void _checkAchievements() {
+    void unlock(String key) {
+      if (_unlockedAchievements.add(key)) {
+        final a = achievements[key]!;
+        _xp += a['xp'] as int;
+        _prefs.setInt(_xpKey, _xp);
+        _prefs.setStringList(_achievementsKey, _unlockedAchievements.toList());
+      }
+    }
+
+    if (_entries.any((e) => !e.isDraft)) unlock('first_entry');
+    if (_currentStreak >= 3) unlock('streak_3');
+    if (_currentStreak >= 7) unlock('streak_7');
+    if (_currentStreak >= 30) unlock('streak_30');
+    if (_entries.length >= 10) unlock('entries_10');
+    if (_entries.length >= 50) unlock('entries_50');
+    if (_entries.length >= 100) unlock('entries_100');
+    if (_entries.where((e) => e.isFavorite).length >= 5) unlock('favorites_5');
+    if (_entries.any((e) => e.isDraft)) unlock('draft_first');
+    if (_entries.any((e) => e.unlockDate != null)) unlock('time_capsule');
+  }
+
   Future<void> setPin(String newPin) async {
     _pin = newPin;
     await _prefs.setString(pinKey, newPin);
@@ -292,12 +352,27 @@ class DiaryProvider with ChangeNotifier {
     return false;
   }
 
-  Future<void> exportToJson() async {
-    final encoded = json.encode(_entries);
+  Future<File> exportToJson() async {
+    final encoded = json.encode(_entries.map((e) => e.toMap()).toList());
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/mi_diario_backup.json');
     await file.writeAsString(encoded);
+    return file;
   }
+
+  String get exportText {
+    final buf = StringBuffer();
+    for (final e in _entries.where((e) => !e.isDraft)) {
+      final d = e.date;
+      buf.writeln('${e.emoji} ${e.title}');
+      buf.writeln('${d.day}/${d.month}/${d.year}');
+      if (e.content.isNotEmpty) buf.writeln(e.content);
+      buf.writeln('---');
+    }
+    return buf.toString();
+  }
+
+  int get entriesCount => _entries.length;
 
   Future<void> importFromJson(String jsonString) async {
     final List<dynamic> decoded = json.decode(jsonString);
@@ -404,20 +479,24 @@ class DiaryProvider with ChangeNotifier {
     String content,
     String emoji, {
     DateTime? unlockDate,
+    String? imageUrl,
   }) {
     final index = _entries.indexWhere((e) => e.id == id);
     if (index != -1) {
+      final existing = _entries[index];
       _entries[index] = DiaryEntry(
         id: id,
         title: title,
         content: content,
-        date: _entries[index].date,
+        date: existing.date,
         emoji: emoji,
-        isFavorite: _entries[index].isFavorite,
+        isFavorite: existing.isFavorite,
         unlockDate: unlockDate,
+        imageUrl: imageUrl ?? existing.imageUrl,
       );
       _saveToPrefs();
       _syncToCloud();
+      _checkAchievements();
       notifyListeners();
     }
   }
@@ -429,6 +508,7 @@ class DiaryProvider with ChangeNotifier {
       _entries[index] = entry.copyWith(isFavorite: !entry.isFavorite);
       _saveToPrefs();
       _syncToCloud();
+      _checkAchievements();
       notifyListeners();
     }
   }
