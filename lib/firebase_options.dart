@@ -60,9 +60,10 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyCHWod1THenBpDXqlDj-AVHR06TC1LNXp8',
-    appId: '1:836449714594:android:b4b35f7649c25ef8f372fb',
+    appId: '1:836449714594:android:c872a73bbe8b66baf372fb',
     messagingSenderId: '836449714594',
     projectId: 'mi-magico-diario-97512842',
     storageBucket: 'mi-magico-diario-97512842.firebasestorage.app',
   );
+
 }

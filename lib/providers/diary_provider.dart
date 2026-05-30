@@ -2,11 +2,15 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:math';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/diary_entry.dart';
+import '../services/auth_service.dart';
+import '../services/firestore_service.dart';
 
 enum SortMode { newest, oldest, alphabetical, favoritesFirst }
 
@@ -42,6 +46,13 @@ class DiaryProvider with ChangeNotifier {
   static const _lastEntryDateKey = 'diary_last_entry_date';
   static const _xpKey = 'diary_xp';
   static const _autoLockMinutes = 5;
+
+  final AuthService _authService = AuthService();
+  final FirestoreService _firestoreService = FirestoreService();
+  bool _syncing = false;
+
+  AuthService get authService => _authService;
+  bool get syncing => _syncing;
 
   DiaryProvider({
     required SharedPreferences prefs,
