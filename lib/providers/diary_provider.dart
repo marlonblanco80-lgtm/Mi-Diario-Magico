@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
@@ -26,6 +27,10 @@ class DiaryProvider with ChangeNotifier {
   bool _showOnlyFavorites = false;
   bool _showDrafts = false;
   String? _emojiFilter;
+  DateTime? _filterFromDate;
+  DateTime? _filterToDate;
+  String _themePreset;
+  bool _useGradientBackground;
   final Set<String> _unlockedAchievements = {};
   SortMode _sortMode = SortMode.newest;
   DateTime _lastActivity = DateTime.now();
@@ -38,6 +43,8 @@ class DiaryProvider with ChangeNotifier {
   static const themeKey = 'diary_theme';
   static const colorKey = 'diary_color';
   static const fontSizeKey = 'diary_font_size';
+  static const themePresetKey = 'diary_theme_preset';
+  static const gradientBgKey = 'diary_gradient_bg';
   static const _failedAttemptsKey = 'diary_pin_failed_attempts';
   static const _lockedUntilKey = 'diary_pin_locked_until';
   static const _sortModeKey = 'diary_sort_mode';
@@ -51,9 +58,21 @@ class DiaryProvider with ChangeNotifier {
   final AuthService _authService = AuthService();
   final FirestoreService _firestoreService = FirestoreService();
   bool _syncing = false;
+  Timer? _syncTimer;
+  static const _syncInterval = Duration(minutes: 5);
 
   AuthService get authService => _authService;
   bool get syncing => _syncing;
+
+  void startPeriodicSync() {
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(_syncInterval, (_) => _syncToCloud());
+  }
+
+  void stopPeriodicSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+  }
 
   DiaryProvider({
     required SharedPreferences prefs,
@@ -67,8 +86,10 @@ class DiaryProvider with ChangeNotifier {
        _pin = initialPin,
        _themeMode = initialThemeMode ?? ThemeMode.system,
        _seedColor = initialSeedColor ?? Colors.deepPurple,
-       _fontSize = initialFontSize ?? 18.0,
-       _failedAttempts = prefs.getInt(_failedAttemptsKey) ?? 0,
+        _fontSize = initialFontSize ?? 18.0,
+        _themePreset = prefs.getString(themePresetKey) ?? 'morado',
+        _useGradientBackground = prefs.getBool(gradientBgKey) ?? false,
+        _failedAttempts = prefs.getInt(_failedAttemptsKey) ?? 0,
        _lockedUntil = prefs.getInt(_lockedUntilKey) != null
            ? DateTime.fromMillisecondsSinceEpoch(prefs.getInt(_lockedUntilKey)!)
            : null,
@@ -88,6 +109,10 @@ class DiaryProvider with ChangeNotifier {
       (prefs.getStringList(_achievementsKey) ?? [])
           .where((k) => achievements.containsKey(k)),
     );
+    final presetColor = themePresets[_themePreset]?['color'] as int?;
+    if (presetColor != null) {
+      _seedColor = Color(presetColor);
+    }
   }
 
   List<DiaryEntry> get entries {
@@ -102,11 +127,19 @@ class DiaryProvider with ChangeNotifier {
       filtered = filtered.where((e) => e.emoji == _emojiFilter);
     }
     if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
       filtered = filtered.where(
         (e) =>
-            e.title.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-            e.content.toLowerCase().contains(_searchQuery.toLowerCase()),
+            e.title.toLowerCase().contains(q) ||
+            e.content.toLowerCase().contains(q) ||
+            e.emoji.contains(_searchQuery),
       );
+    }
+    if (_filterFromDate != null) {
+      filtered = filtered.where((e) => e.date.isAfter(_filterFromDate!.subtract(const Duration(days: 1))));
+    }
+    if (_filterToDate != null) {
+      filtered = filtered.where((e) => e.date.isBefore(_filterToDate!.add(const Duration(days: 1))));
     }
     List<DiaryEntry> result = filtered.toList();
 
@@ -164,8 +197,10 @@ class DiaryProvider with ChangeNotifier {
     if (index != -1) {
       _entries[index] = _entries[index].copyWith(
         isDraft: !_entries[index].isDraft,
+        lastModified: DateTime.now(),
       );
       _saveToPrefs();
+      _syncToCloud();
       notifyListeners();
     }
   }
@@ -182,14 +217,19 @@ class DiaryProvider with ChangeNotifier {
   Future<void> _syncToCloud() async {
     if (!_authService.isSignedIn || _syncing) return;
     _syncing = true;
+    notifyListeners();
     try {
       for (final entry in _entries) {
-        await _firestoreService.saveEntry(entry);
+        final cloudEntry = await _firestoreService.getEntry(entry.id);
+        if (cloudEntry == null || entry.lastModified.isAfter(cloudEntry.lastModified)) {
+          await _firestoreService.saveEntry(entry);
+        }
       }
     } catch (e) {
       developer.log('Error syncing to cloud: $e', name: 'app.diary');
     } finally {
       _syncing = false;
+      notifyListeners();
     }
   }
 
@@ -197,17 +237,49 @@ class DiaryProvider with ChangeNotifier {
 
   Future<void> _loadFromCloud() async {
     if (!_authService.isSignedIn) return;
+    startPeriodicSync();
+    _syncing = true;
+    notifyListeners();
     try {
       final cloudEntries = await _firestoreService.loadEntries();
-      if (cloudEntries.isNotEmpty) {
-        _entries.clear();
-        _entries.addAll(cloudEntries);
-      _saveToPrefs();
-      _syncToCloud();
-      notifyListeners();
+      if (cloudEntries.isEmpty) {
+        _syncToCloud();
+        return;
       }
+
+      final localById = {for (final e in _entries) e.id: e};
+      final merged = <String, DiaryEntry>{};
+      final cloudIds = <String>{};
+
+      for (final cloudEntry in cloudEntries) {
+        cloudIds.add(cloudEntry.id);
+        final localEntry = localById[cloudEntry.id];
+        if (localEntry == null) {
+          merged[cloudEntry.id] = cloudEntry;
+        } else {
+          merged[cloudEntry.id] = localEntry.lastModified.isAfter(cloudEntry.lastModified)
+              ? localEntry
+              : cloudEntry;
+        }
+      }
+
+      for (final localEntry in _entries) {
+        if (!cloudIds.contains(localEntry.id)) {
+          merged[localEntry.id] = localEntry;
+          await _firestoreService.saveEntry(localEntry);
+        }
+      }
+
+      _entries
+        ..clear()
+        ..addAll(merged.values);
+      _saveToPrefs();
+      notifyListeners();
     } catch (e) {
       developer.log('Error loading from cloud: $e', name: 'app.diary');
+    } finally {
+      _syncing = false;
+      notifyListeners();
     }
   }
 
@@ -225,8 +297,40 @@ class DiaryProvider with ChangeNotifier {
   bool get showOnlyFavorites => _showOnlyFavorites;
   bool get showDrafts => _showDrafts;
   String? get emojiFilter => _emojiFilter;
+  DateTime? get filterFromDate => _filterFromDate;
+  DateTime? get filterToDate => _filterToDate;
   Set<String> get unlockedAchievements => _unlockedAchievements;
   SortMode get sortMode => _sortMode;
+
+  static const themePresets = {
+    'morado': {'name': 'Morado Mágico', 'color': 0xFF6A1B9A},
+    'rosa': {'name': 'Rosa Dulce', 'color': 0xFFD81B60},
+    'azul': {'name': 'Azul Oceano', 'color': 0xFF1565C0},
+    'verde': {'name': 'Verde Bosque', 'color': 0xFF2E7D32},
+    'naranja': {'name': 'Naranja Sol', 'color': 0xFFE65100},
+    'rojo': {'name': 'Rojo Pasión', 'color': 0xFFC62828},
+    'teal': {'name': 'Teal Aventura', 'color': 0xFF00695C},
+    'indigo': {'name': 'Índigo Nocturno', 'color': 0xFF283593},
+  };
+
+  String get themePreset => _themePreset;
+  bool get useGradientBackground => _useGradientBackground;
+
+  Future<void> setThemePreset(String preset) async {
+    if (!themePresets.containsKey(preset)) return;
+    _themePreset = preset;
+    final colorValue = themePresets[preset]!['color'] as int;
+    _seedColor = Color(colorValue);
+    await _prefs.setString(themePresetKey, preset);
+    await _prefs.setInt(colorKey, _seedColor.toARGB32());
+    notifyListeners();
+  }
+
+  Future<void> setUseGradientBackground(bool value) async {
+    _useGradientBackground = value;
+    await _prefs.setBool(gradientBgKey, value);
+    notifyListeners();
+  }
 
   static const achievements = {
     'first_entry': {'emoji': '🌟', 'title': 'Primera entrada', 'desc': 'Escribe tu primera entrada', 'xp': 10},
@@ -245,10 +349,10 @@ class DiaryProvider with ChangeNotifier {
   int get level => (_xp / 50).floor() + 1;
   int get xpForNextLevel => 50 - (_xp % 50);
 
-  void deleteEntry(String id) {
+  Future<void> deleteEntry(String id) async {
     _entries.removeWhere((entry) => entry.id == id);
     _saveToPrefs();
-    _firestoreService.deleteEntry(id);
+    await _firestoreService.deleteEntry(id);
     notifyListeners();
   }
 
@@ -297,7 +401,20 @@ class DiaryProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  void setDateFilter(DateTime? from, DateTime? to) {
+    _filterFromDate = from;
+    _filterToDate = to;
+    notifyListeners();
+  }
+
+  void clearDateFilter() {
+    _filterFromDate = null;
+    _filterToDate = null;
+    notifyListeners();
+  }
+
   Future<void> signOut() async {
+    stopPeriodicSync();
     await _authService.signOut();
     _isAppUnlocked = false;
     notifyListeners();

@@ -20,6 +20,13 @@ class FirestoreService {
     await _entries.doc(id).delete();
   }
 
+  Future<DiaryEntry?> getEntry(String id) async {
+    if (_uid == null) return null;
+    final doc = await _entries.doc(id).get();
+    if (!doc.exists || doc.data() == null) return null;
+    return DiaryEntry.fromMap(doc.data()!);
+  }
+
   Future<void> updateEntry(DiaryEntry entry) async {
     if (_uid == null) return;
     await _entries.doc(entry.id).update(entry.toMap());

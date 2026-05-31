@@ -8,6 +8,7 @@ class DiaryEntry {
   final DateTime? unlockDate;
   final bool isDraft;
   final String? imageUrl;
+  final DateTime lastModified;
 
   DiaryEntry({
     required this.id,
@@ -19,7 +20,8 @@ class DiaryEntry {
     this.unlockDate,
     this.isDraft = false,
     this.imageUrl,
-  });
+    DateTime? lastModified,
+  }) : lastModified = lastModified ?? DateTime.now();
 
   Map<String, dynamic> toMap() {
     return {
@@ -32,6 +34,7 @@ class DiaryEntry {
       'unlockDate': unlockDate?.toIso8601String(),
       'isDraft': isDraft,
       'imageUrl': imageUrl,
+      'lastModified': lastModified.toIso8601String(),
     };
   }
 
@@ -50,6 +53,9 @@ class DiaryEntry {
           : null,
       isDraft: map['isDraft'] ?? false,
       imageUrl: map['imageUrl'],
+      lastModified: map['lastModified'] != null
+          ? DateTime.parse(map['lastModified'])
+          : DateTime.parse(map['date']),
     );
   }
 
@@ -64,6 +70,7 @@ class DiaryEntry {
     DateTime? unlockDate,
     bool? isDraft,
     String? imageUrl,
+    DateTime? lastModified,
   }) {
     return DiaryEntry(
       id: id,
@@ -75,6 +82,7 @@ class DiaryEntry {
       unlockDate: unlockDate ?? this.unlockDate,
       isDraft: isDraft ?? this.isDraft,
       imageUrl: imageUrl ?? this.imageUrl,
+      lastModified: lastModified ?? this.lastModified,
     );
   }
 }

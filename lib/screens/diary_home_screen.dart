@@ -45,6 +45,16 @@ class DiaryHomeScreen extends StatelessWidget {
                 onPressed: () => provider.toggleShowOnlyFavorites(),
                 tooltip: 'Solo favoritos',
               ),
+              IconButton(
+                icon: Icon(
+                  Icons.calendar_month,
+                  color: provider.filterFromDate != null || provider.filterToDate != null
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+                onPressed: () => _showDateFilter(context, provider),
+                tooltip: 'Filtrar por fecha',
+              ),
               PopupMenuButton<SortMode>(
                 initialValue: provider.sortMode,
                 onSelected: (mode) => provider.setSortMode(mode),
@@ -65,12 +75,15 @@ class DiaryHomeScreen extends StatelessWidget {
                     await Share.share(provider.exportText, subject: 'Mi Diario Mágico');
                   } else if (v == 'reminder') {
                     _showReminderSettings(context);
+                  } else if (v == 'customize') {
+                    _showCustomizeDialog(context, provider);
                   } else if (v == 'signout') {
                     await provider.signOut();
                   }
                 },
                 itemBuilder: (context) => [
                   const PopupMenuItem(value: 'stats', child: ListTile(leading: Icon(Icons.bar_chart), title: Text('Estadísticas'))),
+                  const PopupMenuItem(value: 'customize', child: ListTile(leading: Icon(Icons.palette), title: Text('Personalizar'))),
                   const PopupMenuItem(value: 'export', child: ListTile(leading: Icon(Icons.share), title: Text('Compartir diario'))),
                   const PopupMenuItem(value: 'reminder', child: ListTile(leading: Icon(Icons.notifications), title: Text('Recordatorio'))),
                   if (provider.authService.isSignedIn)
@@ -84,40 +97,58 @@ class DiaryHomeScreen extends StatelessWidget {
               ),
             ],
           ),
-          body: Column(
-            children: [
-              _EmojiFilterBar(provider: provider),
-              if (provider.authService.isSignedIn)
-                _SyncBanner(provider: provider),
-              provider.entries.isEmpty
-                  ? Expanded(
-                      child: _EmptyState(
-                        hasFilters: provider.searchQuery.isNotEmpty || provider.showOnlyFavorites || provider.emojiFilter != null,
-                        onClearFilters: () {
-                          provider.setSearchQuery('');
-                          if (provider.showOnlyFavorites) provider.toggleShowOnlyFavorites();
-                          if (provider.emojiFilter != null) provider.setEmojiFilter(provider.emojiFilter);
-                        },
-                      ),
-                    )
-                  : Expanded(
-                      child: Column(
-                        children: [
-                          _StatsHeader(provider: provider),
-                          Expanded(
-                            child: ListView.builder(
-                              padding: const EdgeInsets.only(bottom: 80),
-                              itemCount: provider.entries.length,
-                              itemBuilder: (context, index) {
-                                final entry = provider.entries[index];
-                                return _EntryCard(entry: entry);
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
+          body: Container(
+            decoration: provider.useGradientBackground
+                ? BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Theme.of(context).colorScheme.primaryContainer.withAlpha(80),
+                        Theme.of(context).colorScheme.secondaryContainer.withAlpha(80),
+                        Theme.of(context).colorScheme.tertiaryContainer.withAlpha(60),
+                      ],
                     ),
-            ],
+                  )
+                : null,
+            child: Column(
+              children: [
+                _EmojiFilterBar(provider: provider),
+                if (provider.authService.isSignedIn)
+                  _SyncBanner(provider: provider),
+                if (provider.filterFromDate != null || provider.filterToDate != null)
+                  _DateFilterChip(provider: provider),
+                provider.entries.isEmpty
+                    ? Expanded(
+                        child: _EmptyState(
+                          hasFilters: provider.searchQuery.isNotEmpty || provider.showOnlyFavorites || provider.emojiFilter != null || provider.filterFromDate != null,
+                          onClearFilters: () {
+                            provider.setSearchQuery('');
+                            if (provider.showOnlyFavorites) provider.toggleShowOnlyFavorites();
+                            if (provider.emojiFilter != null) provider.setEmojiFilter(provider.emojiFilter);
+                            if (provider.filterFromDate != null || provider.filterToDate != null) provider.clearDateFilter();
+                          },
+                        ),
+                      )
+                    : Expanded(
+                        child: Column(
+                          children: [
+                            _StatsHeader(provider: provider),
+                            Expanded(
+                              child: ListView.builder(
+                                padding: const EdgeInsets.only(bottom: 80),
+                                itemCount: provider.entries.length,
+                                itemBuilder: (context, index) {
+                                  final entry = provider.entries[index];
+                                  return _EntryCard(entry: entry);
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ],
+            ),
           ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed: () => _showFormDialog(context, provider),
@@ -135,6 +166,86 @@ class DiaryHomeScreen extends StatelessWidget {
 
   void _showFormDialog(BuildContext context, DiaryProvider provider, {DiaryEntry? entry}) {
     showDialog(context: context, builder: (context) => _EntryFormDialog(provider: provider, entry: entry));
+  }
+
+  void _showCustomizeDialog(BuildContext context, DiaryProvider provider) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Personalizar'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Tema de color', style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 8),
+              ...DiaryProvider.themePresets.entries.map((entry) {
+                final color = Color(entry.value['color'] as int);
+                final selected = provider.themePreset == entry.key;
+                return ListTile(
+                  leading: CircleAvatar(backgroundColor: color, child: selected ? const Icon(Icons.check, color: Colors.white, size: 18) : null),
+                  title: Text(entry.value['name'] as String),
+                  selected: selected,
+                  onTap: () {
+                    provider.setThemePreset(entry.key);
+                    Navigator.pop(ctx);
+                  },
+                  contentPadding: EdgeInsets.zero,
+                );
+              }),
+              const Divider(height: 24),
+              const SizedBox(height: 8),
+              Text('Fondo', style: Theme.of(context).textTheme.labelLarge),
+              SwitchListTile(
+                title: const Text('Fondo degradado'),
+                subtitle: const Text('Usa un fondo con degradado de color'),
+                value: provider.useGradientBackground,
+                onChanged: (v) => provider.setUseGradientBackground(v),
+                contentPadding: EdgeInsets.zero,
+              ),
+              const Divider(height: 24),
+              Text('Tamaño de letra', style: Theme.of(context).textTheme.labelLarge),
+              ListTile(
+                title: Text('${provider.fontSize.toInt()} px'),
+                trailing: SizedBox(
+                  width: 160,
+                  child: Slider(
+                    value: provider.fontSize,
+                    min: 12,
+                    max: 28,
+                    divisions: 16,
+                    label: '${provider.fontSize.toInt()} px',
+                    onChanged: (v) => provider.setFontSize(v),
+                  ),
+                ),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showDateFilter(BuildContext context, DiaryProvider provider) async {
+    final from = provider.filterFromDate;
+    final to = provider.filterToDate;
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+      initialDateRange: from != null && to != null ? DateTimeRange(start: from, end: to) : null,
+      helpText: 'Filtrar por fecha',
+      cancelText: 'Cancelar',
+      confirmText: 'Aplicar',
+    );
+    if (picked != null && context.mounted) {
+      provider.setDateFilter(picked.start, picked.end);
+    }
   }
 
   Future<void> _showReminderSettings(BuildContext context) async {
@@ -165,6 +276,39 @@ class _SyncBanner extends StatelessWidget {
           Text(
             'Sincronizado con la nube',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onPrimaryContainer),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DateFilterChip extends StatelessWidget {
+  final DiaryProvider provider;
+  const _DateFilterChip({required this.provider});
+
+  @override
+  Widget build(BuildContext context) {
+    final from = provider.filterFromDate;
+    final to = provider.filterToDate;
+    String label;
+    if (from != null && to != null) {
+      label = '${from.day}/${from.month} - ${to.day}/${to.month}';
+    } else if (from != null) {
+      label = 'Desde ${from.day}/${from.month}/${from.year}';
+    } else {
+      label = 'Hasta ${to!.day}/${to.month}/${to.year}';
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Row(
+        children: [
+          Chip(
+            avatar: const Icon(Icons.date_range, size: 16),
+            label: Text(label, style: const TextStyle(fontSize: 12)),
+            visualDensity: VisualDensity.compact,
+            onDeleted: () => provider.clearDateFilter(),
           ),
         ],
       ),
@@ -378,7 +522,7 @@ class _EntryCard extends StatelessWidget {
       ),
     );
     if (confirmed == true) {
-      provider.deleteEntry(entry.id);
+      await provider.deleteEntry(entry.id);
       return true;
     }
     return false;
@@ -593,31 +737,34 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
     );
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (_titleController.text.trim().isEmpty) return;
+    String? entryId;
     if (_isEditing) {
+      entryId = widget.entry!.id;
       widget.provider.updateEntry(
-        widget.entry!.id, _titleController.text.trim(), _contentController.text.trim(), _selectedEmoji,
+        entryId, _titleController.text.trim(), _contentController.text.trim(), _selectedEmoji,
       );
     } else {
       widget.provider.addEntry(
         _titleController.text.trim(), _contentController.text.trim(), _selectedEmoji,
         isDraft: _isDraft,
       );
+      entryId = widget.provider.allEntries.firstOrNull?.id;
     }
-    _uploadImageIfNeeded();
-    Navigator.pop(context);
+    if (_selectedImage != null && entryId != null) {
+      await _uploadImage(entryId);
+    }
+    if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _uploadImageIfNeeded() async {
-    if (_selectedImage == null) return;
+  Future<void> _uploadImage(String entryId) async {
     final provider = widget.provider;
     if (!provider.authService.isSignedIn) return;
-    final entry = provider.allEntries.firstOrNull;
-    if (entry == null) return;
-    final url = await StorageService().uploadImage(entry.id, _selectedImage!);
+    final url = await StorageService().uploadImage(entryId, _selectedImage!);
     if (url != null && mounted) {
-      provider.updateEntry(entry.id, entry.title, entry.content, entry.emoji, imageUrl: url);
+      final entry = provider.allEntries.firstWhere((e) => e.id == entryId);
+      provider.updateEntry(entryId, entry.title, entry.content, entry.emoji, imageUrl: url);
     }
   }
 }
@@ -702,8 +849,8 @@ class _EntryDetailDialog extends StatelessWidget {
       ),
     );
     if (confirmed == true && context.mounted) {
-      provider.deleteEntry(entry.id);
-      Navigator.pop(context);
+      await provider.deleteEntry(entry.id);
+      if (context.mounted) Navigator.pop(context);
     }
   }
 }
