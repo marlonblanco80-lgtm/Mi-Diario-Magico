@@ -53,6 +53,7 @@ class DiaryProvider with ChangeNotifier {
   static const _lastEntryDateKey = 'diary_last_entry_date';
   static const _xpKey = 'diary_xp';
   static const _achievementsKey = 'diary_achievements';
+  static const _deletedIdsKey = 'diary_deleted_ids';
   static const _autoLockMinutes = 5;
 
   final AuthService _authService = AuthService();
@@ -60,6 +61,8 @@ class DiaryProvider with ChangeNotifier {
   bool _syncing = false;
   Timer? _syncTimer;
   static const _syncInterval = Duration(minutes: 5);
+  final Set<String> _deletedIds = {};
+  final List<void Function()> _syncRetryQueue = [];
 
   AuthService get authService => _authService;
   bool get syncing => _syncing;
@@ -109,6 +112,7 @@ class DiaryProvider with ChangeNotifier {
       (prefs.getStringList(_achievementsKey) ?? [])
           .where((k) => achievements.containsKey(k)),
     );
+    _deletedIds.addAll(prefs.getStringList(_deletedIdsKey) ?? []);
     final presetColor = themePresets[_themePreset]?['color'] as int?;
     if (presetColor != null) {
       _seedColor = Color(presetColor);
@@ -219,17 +223,45 @@ class DiaryProvider with ChangeNotifier {
     _syncing = true;
     notifyListeners();
     try {
+      final unsyncedDeletions = Set<String>.from(_deletedIds);
+      for (final id in unsyncedDeletions) {
+        try {
+          await _firestoreService.saveTombstone(id);
+          _deletedIds.remove(id);
+        } catch (_) {}
+      }
+      await _prefs.setStringList(_deletedIdsKey, _deletedIds.toList());
+
       for (final entry in _entries) {
-        final cloudEntry = await _firestoreService.getEntry(entry.id);
-        if (cloudEntry == null || entry.lastModified.isAfter(cloudEntry.lastModified)) {
-          await _firestoreService.saveEntry(entry);
+        try {
+          final cloudEntry = await _firestoreService.getEntry(entry.id);
+          if (cloudEntry == null || entry.lastModified.isAfter(cloudEntry.lastModified)) {
+            await _firestoreService.saveEntry(entry);
+          }
+        } catch (e) {
+          developer.log('Error syncing entry ${entry.id}: $e', name: 'app.diary');
         }
       }
+
+      await _processRetryQueue();
     } catch (e) {
       developer.log('Error syncing to cloud: $e', name: 'app.diary');
     } finally {
       _syncing = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> _processRetryQueue() async {
+    if (_syncRetryQueue.isEmpty) return;
+    final currentQueue = List<void Function()>.from(_syncRetryQueue);
+    _syncRetryQueue.clear();
+    for (final retry in currentQueue) {
+      try {
+        retry();
+      } catch (e) {
+        _syncRetryQueue.add(retry);
+      }
     }
   }
 
@@ -242,6 +274,10 @@ class DiaryProvider with ChangeNotifier {
     notifyListeners();
     try {
       final cloudEntries = await _firestoreService.loadEntries();
+      final cloudTombstones = await _firestoreService.loadTombstones();
+
+      _entries.removeWhere((e) => cloudTombstones.contains(e.id));
+
       if (cloudEntries.isEmpty) {
         _syncToCloud();
         return;
@@ -252,6 +288,11 @@ class DiaryProvider with ChangeNotifier {
       final cloudIds = <String>{};
 
       for (final cloudEntry in cloudEntries) {
+        if (cloudTombstones.contains(cloudEntry.id)) continue;
+        if (_deletedIds.contains(cloudEntry.id)) {
+          await _firestoreService.saveTombstone(cloudEntry.id);
+          continue;
+        }
         cloudIds.add(cloudEntry.id);
         final localEntry = localById[cloudEntry.id];
         if (localEntry == null) {
@@ -267,6 +308,12 @@ class DiaryProvider with ChangeNotifier {
         if (!cloudIds.contains(localEntry.id)) {
           merged[localEntry.id] = localEntry;
           await _firestoreService.saveEntry(localEntry);
+        }
+      }
+
+      for (final id in _deletedIds) {
+        if (!cloudTombstones.contains(id)) {
+          await _firestoreService.saveTombstone(id);
         }
       }
 
@@ -301,6 +348,8 @@ class DiaryProvider with ChangeNotifier {
   DateTime? get filterToDate => _filterToDate;
   Set<String> get unlockedAchievements => _unlockedAchievements;
   SortMode get sortMode => _sortMode;
+
+  static const moodEmojis = ['✨', '😊', '😢', '😡', '🎉', '🥰', '😴', '🤔', '🌟', '💪', '🎂', '🏆', '📚', '🎵', '🌈', '🌙'];
 
   static const themePresets = {
     'morado': {'name': 'Morado Mágico', 'color': 0xFF6A1B9A},
@@ -351,8 +400,11 @@ class DiaryProvider with ChangeNotifier {
 
   Future<void> deleteEntry(String id) async {
     _entries.removeWhere((entry) => entry.id == id);
+    _deletedIds.add(id);
+    await _prefs.setStringList(_deletedIdsKey, _deletedIds.toList());
     _saveToPrefs();
     await _firestoreService.deleteEntry(id);
+    await _firestoreService.saveTombstone(id);
     notifyListeners();
   }
 
@@ -600,16 +652,15 @@ class DiaryProvider with ChangeNotifier {
   }) {
     final index = _entries.indexWhere((e) => e.id == id);
     if (index != -1) {
-      final existing = _entries[index];
       _entries[index] = DiaryEntry(
         id: id,
         title: title,
         content: content,
-        date: existing.date,
+        date: _entries[index].date,
         emoji: emoji,
-        isFavorite: existing.isFavorite,
+        isFavorite: _entries[index].isFavorite,
         unlockDate: unlockDate,
-        imageUrl: imageUrl ?? existing.imageUrl,
+        imageUrl: imageUrl,
       );
       _saveToPrefs();
       _syncToCloud();

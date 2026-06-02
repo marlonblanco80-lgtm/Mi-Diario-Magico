@@ -320,11 +320,9 @@ class _EmojiFilterBar extends StatelessWidget {
   final DiaryProvider provider;
   const _EmojiFilterBar({required this.provider});
 
-  static const _emojis = ['✨', '😊', '😢', '😡', '🎉', '🥰', '😴', '🤔', '🌟', '💪', '🎂', '🏆', '📚', '🎵', '🌈', '🌙'];
-
   @override
   Widget build(BuildContext context) {
-    final hasAny = provider.allEntries.any((e) => _emojis.contains(e.emoji));
+    final hasAny = provider.allEntries.any((e) => DiaryProvider.moodEmojis.contains(e.emoji));
     if (!hasAny && provider.emojiFilter == null) return const SizedBox.shrink();
     return Container(
       height: 48,
@@ -341,7 +339,7 @@ class _EmojiFilterBar extends StatelessWidget {
                 visualDensity: VisualDensity.compact,
               ),
             ),
-          ..._emojis.where((e) => provider.allEntries.any((entry) => entry.emoji == e)).map((emoji) {
+          ...DiaryProvider.moodEmojis.where((e) => provider.allEntries.any((entry) => entry.emoji == e)).map((emoji) {
             final selected = provider.emojiFilter == emoji;
             return Padding(
               padding: const EdgeInsets.only(right: 4),
@@ -624,17 +622,19 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
   late String _selectedEmoji;
   bool _isDraft = false;
   File? _selectedImage;
-
-  static const _emojis = ['✨', '😊', '😢', '😡', '🎉', '🥰', '😴', '🤔', '🌟', '💪', '🎂', '🏆', '📚', '🎵', '🌈', '🌙'];
+  String? _existingImageUrl;
+  bool _removeExistingImage = false;
 
   bool get _isEditing => widget.entry != null;
 
   @override
   void initState() {
     super.initState();
-    _titleController = TextEditingController(text: widget.entry?.title ?? '');
-    _contentController = TextEditingController(text: widget.entry?.content ?? '');
-    _selectedEmoji = widget.entry?.emoji ?? '✨';
+    final entry = widget.entry;
+    _titleController = TextEditingController(text: entry?.title ?? '');
+    _contentController = TextEditingController(text: entry?.content ?? '');
+    _selectedEmoji = entry?.emoji ?? '✨';
+    _existingImageUrl = entry?.imageUrl;
   }
 
   @override
@@ -644,9 +644,19 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
     super.dispose();
   }
 
+  String? get _effectiveImageUrl {
+    if (_removeExistingImage) return null;
+    return _existingImageUrl;
+  }
+
   Future<void> _pickImage() async {
     final file = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1024);
-    if (file != null) setState(() => _selectedImage = File(file.path));
+    if (file != null) {
+      setState(() {
+        _selectedImage = File(file.path);
+        _removeExistingImage = false;
+      });
+    }
   }
 
   @override
@@ -663,7 +673,7 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
             Wrap(
               spacing: 8,
               runSpacing: 4,
-              children: _emojis.map((emoji) {
+              children: DiaryProvider.moodEmojis.map((emoji) {
                 final selected = emoji == _selectedEmoji;
                 return ChoiceChip(
                   label: Text(emoji, style: const TextStyle(fontSize: 24)),
@@ -680,9 +690,18 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
                   label: Text(_selectedImage != null ? 'Cambiar foto' : 'Añadir foto'),
                   onPressed: _pickImage,
                 ),
+                const SizedBox(width: 4),
                 if (_selectedImage != null) ...[
-                  const SizedBox(width: 8),
                   Icon(Icons.check, size: 18, color: Colors.green),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => setState(() => _selectedImage = null),
+                    tooltip: 'Quitar foto seleccionada',
+                  ),
+                ],
+                if (_existingImageUrl != null && !_removeExistingImage && _selectedImage == null) ...[
+                  Icon(Icons.check, size: 18, color: Colors.blue),
                 ],
               ],
             ),
@@ -691,6 +710,27 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: Image.file(_selectedImage!, height: 100, width: double.infinity, fit: BoxFit.cover),
+              ),
+            ] else if (_existingImageUrl != null && !_removeExistingImage) ...[
+              const SizedBox(height: 8),
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      _existingImageUrl!, height: 100, width: double.infinity, fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    ),
+                  ),
+                  Positioned(
+                    top: 4, right: 4,
+                    child: IconButton(
+                      icon: const Icon(Icons.remove_circle, color: Colors.red, size: 24),
+                      onPressed: () => setState(() => _removeExistingImage = true),
+                      tooltip: 'Eliminar foto',
+                    ),
+                  ),
+                ],
               ),
             ],
             const SizedBox(height: 16),
@@ -742,8 +782,14 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
     String? entryId;
     if (_isEditing) {
       entryId = widget.entry!.id;
+      String? newImageUrl;
+      if (_selectedImage != null) {
+        newImageUrl = await _uploadImage(entryId);
+      }
+      final finalImageUrl = newImageUrl ?? (_removeExistingImage ? null : _existingImageUrl);
       widget.provider.updateEntry(
         entryId, _titleController.text.trim(), _contentController.text.trim(), _selectedEmoji,
+        imageUrl: finalImageUrl,
       );
     } else {
       widget.provider.addEntry(
@@ -751,21 +797,18 @@ class _EntryFormDialogState extends State<_EntryFormDialog> {
         isDraft: _isDraft,
       );
       entryId = widget.provider.allEntries.firstOrNull?.id;
-    }
-    if (_selectedImage != null && entryId != null) {
-      await _uploadImage(entryId);
+      if (_selectedImage != null && entryId != null) {
+        await _uploadImage(entryId);
+      }
     }
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _uploadImage(String entryId) async {
+  Future<String?> _uploadImage(String entryId) async {
     final provider = widget.provider;
-    if (!provider.authService.isSignedIn) return;
+    if (_selectedImage == null || !provider.authService.isSignedIn) return null;
     final url = await StorageService().uploadImage(entryId, _selectedImage!);
-    if (url != null && mounted) {
-      final entry = provider.allEntries.firstWhere((e) => e.id == entryId);
-      provider.updateEntry(entryId, entry.title, entry.content, entry.emoji, imageUrl: url);
-    }
+    return url;
   }
 }
 

@@ -7,8 +7,14 @@ class FirestoreService {
 
   String? get _uid => FirebaseAuth.instance.currentUser?.uid;
 
+  DocumentReference<Map<String, dynamic>> get _userDoc =>
+      _db.collection('users').doc(_uid);
+
   CollectionReference<Map<String, dynamic>> get _entries =>
-      _db.collection('users').doc(_uid).collection('entries');
+      _userDoc.collection('entries');
+
+  CollectionReference<Map<String, dynamic>> get _deleted =>
+      _userDoc.collection('deleted');
 
   Future<void> saveEntry(DiaryEntry entry) async {
     if (_uid == null) return;
@@ -18,6 +24,25 @@ class FirestoreService {
   Future<void> deleteEntry(String id) async {
     if (_uid == null) return;
     await _entries.doc(id).delete();
+  }
+
+  Future<void> saveTombstone(String entryId) async {
+    if (_uid == null) return;
+    await _deleted.doc(entryId).set({
+      'id': entryId,
+      'deletedAt': DateTime.now().toIso8601String(),
+    });
+  }
+
+  Future<void> removeTombstone(String entryId) async {
+    if (_uid == null) return;
+    await _deleted.doc(entryId).delete();
+  }
+
+  Future<Set<String>> loadTombstones() async {
+    if (_uid == null) return {};
+    final snapshot = await _deleted.get();
+    return snapshot.docs.map((doc) => doc.id).toSet();
   }
 
   Future<DiaryEntry?> getEntry(String id) async {
