@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -85,9 +86,13 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
     try {
       await context.read<DiaryProvider>().authService.signInWithGoogle();
     } on FirebaseAuthException catch (e) {
-      setState(() {
-        _error = e.code == 'canceled' ? 'Cancelaste el inicio 🤷' : 'Error con Google: ${e.code} 😅';
-      });
+      if (e.code != 'canceled' && e.code != 'popup-closed-by-user') {
+        setState(() => _error = e.code == 'configuration-not-found'
+            ? e.message ?? 'Google Sign-In no configurado'
+            : 'Error con Google: ${e.code} 😅');
+      }
+    } catch (e) {
+      setState(() => _error = 'No pudimos conectar con Google 🤷‍♂️');
     } finally {
       if (mounted) setState(() { _loading = false; });
     }
@@ -249,8 +254,10 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
           height: 52,
           child: FilledButton.icon(
             onPressed: _loading ? null : _signInWithGoogle,
-            icon: const Text('G', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white)),
-            label: const Text('Continuar con Google', style: TextStyle(fontSize: 16)),
+            icon: _loading
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('G', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white)),
+            label: Text(_loading ? 'Conectando...' : 'Continuar con Google', style: const TextStyle(fontSize: 16)),
             style: FilledButton.styleFrom(
               backgroundColor: Colors.white,
               foregroundColor: Colors.black87,
@@ -279,7 +286,18 @@ class _AuthScreenState extends State<AuthScreen> with TickerProviderStateMixin {
           width: double.infinity,
           height: 52,
           child: FilledButton.icon(
-            onPressed: _loading ? null : () => setState(() { _mode = 'phone'; _phoneError = null; _verificationId = null; }),
+            onPressed: _loading
+                ? null
+                : () {
+                    if (kIsWeb) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('El inicio por teléfono solo está disponible en la app Android 📱'),
+                        behavior: SnackBarBehavior.floating,
+                      ));
+                    } else {
+                      setState(() { _mode = 'phone'; _phoneError = null; _verificationId = null; });
+                    }
+                  },
             icon: const Icon(Icons.phone_android_outlined, size: 22),
             label: const Text('Número telefónico', style: TextStyle(fontSize: 16)),
             style: FilledButton.styleFrom(

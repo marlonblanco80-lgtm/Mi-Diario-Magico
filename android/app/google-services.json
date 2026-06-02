@@ -12,7 +12,12 @@
           "package_name": "com.example.myapp"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "836449714594-5bibh888ksh27ng3a7vj7rua8i166p67.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCHWod1THenBpDXqlDj-AVHR06TC1LNXp8"
@@ -20,7 +25,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "836449714594-5bibh888ksh27ng3a7vj7rua8i166p67.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     },
@@ -31,7 +41,20 @@
           "package_name": "com.midiariomagico.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "836449714594-ed9i23flabka6bb461bqnfql3oeg884h.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.midiariomagico.app",
+            "certificate_hash": "7567a6463642cfa1d3768da8442e56d53dbc41ba"
+          }
+        },
+        {
+          "client_id": "836449714594-5bibh888ksh27ng3a7vj7rua8i166p67.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCHWod1THenBpDXqlDj-AVHR06TC1LNXp8"
@@ -39,7 +62,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "836449714594-5bibh888ksh27ng3a7vj7rua8i166p67.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
